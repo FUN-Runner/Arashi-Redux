@@ -40,6 +40,36 @@ function readResources(bytes) {
   return out;
 }
 
+// The polygons QuickDraw would hand to a polyProc while drawing a PICT, which is how the original
+// turns its logo pictures into line segments (NewTitleEffect.c ConvertToPolys). Only the opcodes
+// that occur in PICT 131 and 133 are understood; anything else stops with an error.
+export function pictPolygons(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), polys = [];
+  let p = 10;
+  for (;;) {
+    if (p & 1) p++;
+    const op = v.getUint16(p); p += 2;
+    if (op === 0x00ff) break;
+    if (op === 0x0011 || op === 0x00a0) { p += 2; continue; }
+    if (op === 0x0c00) { p += 24; continue; }
+    if (op === 0x001e) continue;
+    if (op === 0x0001 || (op >= 0x0080 && op <= 0x0084)) { p += v.getUint16(p); continue; }   // region
+    if (op === 0x0007 || op === 0x0021) { p += 4; continue; }
+    if (op === 0x0009 || op === 0x000a || op === 0x0020) { p += 8; continue; }
+    if (op === 0x001a || op === 0x001b || op === 0x001f || op === 0x0022) { p += 6; continue; }
+    if (op === 0x0023) { p += 2; continue; }
+    if (op >= 0x0070 && op <= 0x0074) {
+      const n = v.getUint16(p), pts = [];
+      for (let k = p + 10; k + 4 <= p + n; k += 4) pts.push([v.getInt16(k + 2), v.getInt16(k)]);   // [h, v]
+      polys.push(pts);
+      p += n;
+      continue;
+    }
+    throw Error('Unsupported PICT opcode 0x' + op.toString(16) + ' at ' + (p - 2));
+  }
+  return polys;
+}
+
 export function extractGameData(bytes) {
   const sha = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
   if (sha !== PROVENANCE.blob) throw Error('Source blob mismatch: ' + sha);
@@ -78,6 +108,24 @@ export function extractGameData(bytes) {
     explosions.push(frames);
   }
   const text = (key) => new TextDecoder('macintosh').decode(get(key));
+  const mac = (u8) => new TextDecoder('macintosh').decode(u8);
+  // SCOR: 51 entries of a long score and a six-character name; entry 0 is not shown.
+  const scores = (key) => {
+    const b = get(key), v = view(b), out = [];
+    for (let i = 0; i + 10 <= b.length; i += 10) out.push({ score: v.getInt32(i), name: mac(b.subarray(i + 4, i + 10)) });
+    return out;
+  };
+  // SVGM: the saved-game record of loadsave.c.
+  const saved = (key) => {
+    const v = view(get(key));
+    return { lvnum: v.getInt16(0), doomsday: v.getInt16(2), score: v.getInt32(4), lives: v.getInt16(8), freelives: v.getInt32(10), restart: v.getInt16(14), flags: v.getUint16(16), numZaps: v.getInt16(18) };
+  };
+  // MYGA: a recorded demo game (STPlayer.c PlayRecordType): seed, frame counter, length, level, moves.
+  const demo = (key) => {
+    const b = get(key), v = view(b), count = v.getInt32(8);
+    return { seed: v.getInt32(0), frameCounter: v.getInt32(4), count, levelNumber: v.getInt16(12), moves: Array.from({ length: count }, (_, k) => v.getInt8(14 + k)) };
+  };
+  const pstring = (key) => { const b = get(key); return mac(b.subarray(1, 1 + b[0])); };
   const order = (o) => Object.fromEntries(Object.keys(o).map(Number).sort((a, b) => a - b).map((k) => [k, o[k]]));
   return {
     provenance: PROVENANCE,
@@ -87,6 +135,13 @@ export function extractGameData(bytes) {
     // Parser.c LoadProgram: TEXT 2128 (prescript) followed by TEXT 2129 (default script). CR line ends kept.
     prescript: text('TEXT 2128'),
     script: text('TEXT 2129'),
+    // Shell: title pages, messages, credit lines, default score tables, saved-game defaults, demos, logos.
+    texts: Object.fromEntries([128, 129, 130, 131, 132, 133, 134, 136, 1000, 1001, 1010, 1011].map((id) => [id, text('TEXT ' + id)])),
+    strings: Object.fromEntries([129, 130, 131].map((id) => [id, pstring('STR  ' + id)])),
+    scoreTables: { arcade: scores('SCOR 128'), practice: scores('SCOR 129') },
+    savedGames: { arcade: saved('SVGM 128'), practice: saved('SVGM 129') },
+    demos: Object.fromEntries([128, 129, 130, 131, 132, 133, 134, 135].map((id) => [id, demo('MYGA ' + id)])),
+    logos: { title: pictPolygons(get('PICT 131')), gameOver: pictPolygons(get('PICT 133')) },
   };
 }
 

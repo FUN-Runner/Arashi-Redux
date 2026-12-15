@@ -8,7 +8,7 @@ test('one step is three system ticks, about a twentieth of a second', () => {
   assert.ok(Math.abs(STEP_MS - 49.875) < 0.001);
 });
 
-test('a new game: three ships, starfield for 50 steps, field rides in for 32, then play', () => {
+test('a new game: three ships, starfield for 51 steps, field rides in for 32, then play', () => {
   const g = new Game(data, { seed: 5 });
   assert.deepEqual([g.phase, g.hero.lives, g.hero.score, g.level.lvNumber, g.fieldVisible], ['intro', 3, 0, 1, false]);
   const distances = [];
@@ -19,9 +19,9 @@ test('a new game: three ships, starfield for 50 steps, field rides in for 32, th
     steps++;
     if (fieldFrom < 0 && g.dl.lines.length) fieldFrom = steps;
   }
-  assert.equal(steps, 82, '50 starfield steps, 30 ride steps, 1 at distance 0, 1 showing the still field');
-  assert.equal(fieldFrom, 51, 'the field shows from the first ride step, in the dimmest shade (FieldRide clamps its colour to 6)');
-  assert.deepEqual(distances.slice(50, 53), [240, 232, 224]);
+  assert.equal(steps, 83, '51 starfield steps, 30 ride steps, 1 at distance 0, 1 showing the still field');
+  assert.equal(fieldFrom, 52, 'the field shows from the first ride step, in the dimmest shade (FieldRide clamps its colour to 6)');
+  assert.deepEqual(distances.slice(51, 54), [240, 232, 224]);
   assert.deepEqual(distances.slice(-3), [8, 0, 0]);
   assert.deepEqual([g.hero.lives, g.fieldVisible, g.hero.state], [2, true, HeroPlaying], 'one ship enters the field');
   assert.deepEqual(g.colors[8], [0, 0, 65535], 'level 1 uses the blue field colours');

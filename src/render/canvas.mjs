@@ -50,9 +50,20 @@ export function render(ctx, game, lineScale = 1) {
     const l = numberLines(item.value, item.x, item.y, item.scale);
     for (let i = 0; i < l.length; i += 4) add(item.color, l[i], l[i + 1], l[i + 2], l[i + 3]);
   }
-  if (scene.message) {
-    const l = textLines(scene.message.text, scene.message.x, scene.message.y, scene.message.scale);
-    for (let i = 0; i < l.length; i += 4) add(scene.message.color, l[i], l[i + 1], l[i + 2], l[i + 3]);
+  for (const m of [scene.message, scene.credit]) {
+    if (!m) continue;
+    const l = textLines(m.text, m.x, m.y, m.scale);
+    for (let i = 0; i < l.length; i += 4) add(m.color, l[i], l[i + 1], l[i + 2], l[i + 3]);
+  }
+  if (scene.scoreToBeat) {
+    const b = scene.scoreToBeat;
+    const l = textLines(b.text, b.x, b.y, b.textScale);
+    numberLines(b.score, b.scoreX, b.scoreY, b.scoreScale, l);
+    for (let i = 0; i < l.length; i += 4) add(b.color, l[i], l[i + 1], l[i + 2], l[i + 3]);
+  }
+  for (const c of scene.counters || []) {
+    const l = numberLines(c.value, c.x, c.y, c.scale);
+    for (let i = 0; i < l.length; i += 4) add(c.color, l[i], l[i + 1], l[i + 2], l[i + 3]);
   }
   stroke();
 

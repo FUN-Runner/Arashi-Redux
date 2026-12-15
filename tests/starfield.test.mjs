@@ -6,8 +6,8 @@ import { data, playing, clearRoster, input, runUntil } from './helpers.mjs';
 
 const stepOps = (plan) => plan.filter((op) => op === 'starstep' || op === 'starsout').length;
 
-test('the starfield takes the steps CreateFit and MakeSpots take: 50 on 16 lanes, 47 on 15', () => {
-  for (const [level, lanes, starSteps, intro] of [[1, 16, 50, 82], [6, 15, 47, 79], [8, 15, 47, 79]]) {
+test('the starfield takes the steps CreateFit and MakeSpots take: 51 on 16 lanes, 48 on 15', () => {
+  for (const [level, lanes, starSteps, intro] of [[1, 16, 51, 83], [6, 15, 48, 80], [8, 15, 48, 80]]) {
     const g = new Game(data, { seed: 2, startLevel: level });
     assert.equal(g.grid.numsegs, lanes);
     assert.equal(stepOps(g.introPlan), starSteps, 'level ' + level);
@@ -29,7 +29,7 @@ test('stars: two new ones per step at the far distance, moving 5 closer per step
   assert.ok(g.dl.spots.length > 0, 'one step closer they show, dimmest first');
   let maxStars = 0;
   const colours = new Set();
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 49; i++) {
     g.step();
     maxStars = Math.max(maxStars, g.megaStars.length);
     for (let k = 2; k < g.dl.spots.length; k += 3) colours.add(g.dl.spots[k]);
@@ -43,7 +43,7 @@ test('stars: two new ones per step at the far distance, moving 5 closer per step
 
 test('stars use only the second generator; the game generator is untouched until play is set up', () => {
   const g = new Game(data, { seed: 4 }), seed = g.rng.seed;
-  for (let i = 0; i < 81; i++) g.step();
+  for (let i = 0; i < 82; i++) g.step();
   assert.equal(g.rng.seed, seed);
   assert.notEqual(g.fastRng.seed, new Game(data, { seed: 4 }).fastRng.seed);
 });
@@ -54,7 +54,7 @@ test('"Superzapper Recharge" shows during the first 36 starfield steps and is go
   runUntil(g, (x) => x.phase === 'intro', () => input(), 400);
   let shown = 0, steps = 0;
   while (g.phase === 'intro') { g.step(); steps++; if (g.message) shown++; }   // what each step shows
-  assert.equal(steps, 82);
+  assert.equal(steps, 83);
   assert.equal(shown, 16 + 16 + 3 + 1, 'two passes over the shape, the lane tables, and one more step');
 });
 
@@ -78,7 +78,7 @@ test('the star centre swings to the new field\'s offset over 32 steps and carrie
 
 test('stars keep moving while the field rides in and are gone when play starts', () => {
   const g = new Game(data, { seed: 8 });
-  for (let i = 0; i < 50; i++) g.step();
+  for (let i = 0; i < 51; i++) g.step();
   assert.ok(g.megaStars.length > 0);
   g.step();
   assert.ok(g.dl.lines.length > 0 && g.dl.spots.length > 0, 'field and stars together');
@@ -90,5 +90,5 @@ test('a doomsday restart builds its new field behind the starfield too', () => {
   const g = playing({ seed: 12, startLevel: 97 });
   g.hero.lanestat[g.hero.lane] = 1;
   runUntil(g, (x) => x.phase === 'intro', () => input(), 300);
-  assert.equal(stepOps(g.introPlan), g.grid.numsegs === 16 ? 50 : 47);
+  assert.equal(stepOps(g.introPlan), g.grid.numsegs === 16 ? 51 : 48);
 });

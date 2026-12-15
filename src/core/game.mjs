@@ -69,6 +69,7 @@ const STAR_AVAILABLE = 0, STAR_USED = 1, STAR_UNAVAILABLE = 2;
 const FlipperLeft = 0, FlipperRight = 1, PlayerLeft = 2, PlayerRight = 3, PulsarCrack = 4, FlyingVector = 5;   // debris kinds (STCrack.h)
 const NOTIFY_FLIPPER = 0, NOTIFY_TANKER = 1, NOTIFY_FUSEBALL = 2, NOTIFY_PULSAR = 3;   // who a centre star turns into
 const STBonusGivenMask = 0x0010, ShowSuperZapMsgMask = 0x0020, FLAGSMASK = 0x7fff;
+export const SavedGameStartMask = 0x0040, SavedgameFirstLVLCompleteMask = 0x0080;
 
 // Colour numbers in the display list: 0-6 are the animated colours, 7-9 the three
 // background colours of the level's colour table (BG1, BG2, black).
@@ -86,7 +87,10 @@ export function emptyInput() {
 }
 
 export class Game {
-  constructor(data, { seed = 1, startLevel = 1, options = {} } = {}) {
+  // restart: 0 Arcade, 1 Practice (PlayOptions.restart). scoreTable: the 51-entry table whose
+  // scores the "score to beat" display climbs (SCOR 128 or 129). savedGame: an SVGM record to
+  // resume (level select slot 0). playback: a MYGA demo record to replay instead of taking input.
+  constructor(data, { seed = 1, startLevel = 1, options = {}, restart = 0, scoreTable = null, savedGame = null, playback = null } = {}) {
     this.data = data;
     this.options = { ...DEFAULT_OPTIONS, ...options };
     this.rng = new VARandomGenerator(seed);
@@ -154,7 +158,56 @@ export class Game {
     this.flySpike = 5;
     this.messageSteps = 0;
     this.message = '';
+    this.restart = restart ? 1 : 0;
+    this.finalDeathMode = 1;                     // NATURALDEATH; quitting makes it UNNATURALDEATH
+    this.highestLastLevel = null;                // set when a normal game ends (GameLoop.c)
+    // Score to beat (GameLoop.c, STPlayer.c IncreaseScore): starts below entry 50 of the table.
+    this.scoreTable = (scoreTable || data.scoreTables[this.restart ? 'practice' : 'arcade']).map((e) => ({ ...e }));
+    this.scoretoBeatIndex = 50;
+    this.scoreToBeat = null;
+    this.counters = null;                        // Practice mode: enemies left and on the edge
+    // Demo playback (STPlayer.c StartPlayback): the recording's seed, frame counter and level.
+    this.playback = playback;
+    this.recordCount = 0;
+    this.credit = null;
+    this.creditLen = 0;
+    if (playback) {
+      this.rng.setSeed(playback.seed);
+      this.frameCounter = playback.frameCounter;
+      this.level.lvNext = playback.levelNumber;
+      this.hero.lives = 0;                       // GameLoop: one ship only
+    }
+    // Saved game (loadsave.c LoadGameF, then PlayGame / ZeroScore keep its values).
+    if (savedGame) {
+      const H = this.hero;
+      this.level.lvNext = savedGame.lvnum;
+      this.savedZaps = savedGame.numZaps;
+      H.lives = savedGame.lives;
+      H.score = savedGame.score;
+      H.freeLives = savedGame.freelives;
+      H.flags = (savedGame.flags | SavedGameStartMask) & ~SavedgameFirstLVLCompleteMask;
+    }
     this.beginLevel();
+  }
+
+  // GameLoop: Q, Escape or Return ends the game at once, without the fly-out.
+  quit() {
+    if (this.phase === 'over') return;
+    this.finalDeathMode = 0;
+    this.hero.state = HeroDead;
+    this.hero.lives = 0;
+    this.endGame();
+  }
+
+  endGame() {
+    this.phase = 'over';
+    if (!this.playback) this.highestLastLevel = this.level.lvNumber - 1;   // highest level *completed*
+  }
+
+  // loadsave.c SaveGameF: what the pause dialog's Save Game button writes (only during play).
+  saveRecord() {
+    const H = this.hero, L = this.level;
+    return { lvnum: L.lvNumber, doomsday: L.doomsday, score: H.score, lives: H.lives, freelives: H.freeLives, restart: this.restart, flags: H.flags, numZaps: L.plSuperZaps };
   }
 
   // ---- display list -------------------------------------------------------------------------
@@ -195,7 +248,7 @@ export class Game {
       }
       H.flags |= ShowSuperZapMsgMask;
       this.increaseScore(this.levelBonus);
-    } else {
+    } else if (!(H.flags & SavedgameFirstLVLCompleteMask)) {
       H.flags &= FLAGSMASK - ShowSuperZapMsgMask;
     }
     this.levelComplete = false;
@@ -203,6 +256,11 @@ export class Game {
     this.levelStBonus = 0;
     this.level = loadLevel(this.script, this.level.lvNext);                // STLoadLevel
     this.doomsdayField();
+    // A saved game resumed on a doomsday level keeps the superzappers it had.
+    if (this.level.doomsday === 1 && (H.flags & SavedGameStartMask)) {
+      H.flags &= FLAGSMASK - SavedGameStartMask;
+      this.level.plSuperZaps = this.savedZaps;
+    }
     this.grid = createGrid(this.data.shapes[this.level.lvField]);          // CreateFit
     this.colors = this.starColors();
     this.openStars();
@@ -250,7 +308,9 @@ export class Game {
     for (let i = 0; i <= n; i++) if (!(i & 7)) plan.push('starstep');   // lane selection tables
     plan.push('starstep', 'msgoff', 'starstep', 'starstep');    // DoZapRecharge(0) after the first
     for (let i = 0; i < 4; i++) plan.push('starstep');          // MakeSpots: depths 0, 32, 64, 96
-    for (let i = 0; i < 8; i++) plan.push('starsout');          // MakeSpots: centre tables, no new stars
+    // MakeSpots, centre tables: depths -18 to 120 where (d & 15) == 0. In C that includes -16
+    // (two's complement), so 9 steps, not 8. Found by replaying the original demo recordings.
+    for (let i = 0; i < 9; i++) plan.push('starsout');
     return plan;
   }
 
@@ -362,6 +422,7 @@ export class Game {
 
   // One original animation step. input: see emptyInput().
   step(input = emptyInput()) {
+    if (this.playback) input = emptyInput();     // the original ignores the controls during a demo
     this.dl = { lines: [], spots: [], pixels: [] };
     this.events = [];
     const H = this.hero, L = this.level;
@@ -373,6 +434,7 @@ export class Game {
         L.probIncrease = L.activeCount < L.boredomCount ? L.boredProb : 0;
         L.activeCount = 0;
         this.stUpdate(input);
+        if (this.restart) this.counters = { total: L.totalCount, edge: L.edgeCount };   // Practice only
         if (H.state === HeroPlaying && L.edgeCount === L.totalCount) {
           H.endtimer--;
           if (H.endtimer <= 0) {
@@ -432,6 +494,8 @@ export class Game {
       this.removeLife();
       this.stInitialize();
       this.phase = 'play';
+    } else if (!this.finalDeathMode || this.playback) {
+      this.endGame();                            // quit, or the end of a demo: no fly-out
     } else {
       // STFlyOutLoop
       this.colors = this.starColors();
@@ -447,7 +511,7 @@ export class Game {
   stepFlyOut() {
     if (this.fieldDistance === 1) this.fieldVisible = false;
     this.fieldRide(1 + (this.fieldDistance >> 2));
-    if (this.fieldDistance >= (DEPTH << 5)) this.phase = 'over';
+    if (this.fieldDistance >= (DEPTH << 5)) this.endGame();
   }
 
   beginFlyThru() {
@@ -574,6 +638,18 @@ export class Game {
       }
       H.freeLives = H.score - (H.score % FREE_LIFE_SCORE) + FREE_LIFE_SCORE;
     }
+    // Score to beat: once passed, climb to the next entry above; past entry 1 it reads "HI".
+    const T = this.scoreTable;
+    if (H.score > T[this.scoretoBeatIndex].score) {
+      while (H.score > T[this.scoretoBeatIndex].score && this.scoretoBeatIndex >= 1) this.scoretoBeatIndex--;
+      if (this.scoretoBeatIndex < 1) {
+        this.scoretoBeatIndex = 1;
+        this.scoreToBeat = { rank: 'HI-', name: 'SCORE', score: H.score };
+      } else {
+        const i = this.scoretoBeatIndex;
+        this.scoreToBeat = { rank: (i >= 10 ? String(Math.trunc(i / 10)) : ' ') + String(i % 10) + '-', name: T[i].name.slice(0, 5), score: T[i].score };
+      }
+    }
   }
 
   // ---- player (STPlayer.c, Shapes.c) ----------------------------------------------------------
@@ -647,6 +723,19 @@ export class Game {
     this.cumulativerr = 0;
   }
 
+  // TextStuff: during a demo the credit lines (STR 129 to 131) take turns at the bottom, 128 steps each.
+  textStuff(count) {
+    const thecount = count + 64;
+    if ((thecount & 127) === 0) {
+      this.credit = null;
+      const id = 128 + (thecount >> 7), text = this.data.strings[id];
+      if (id < 132 && text) {
+        const scale = 3;                         // ScoreSegmentScale / 4
+        this.credit = { text, x: Math.trunc((this.grid.frame.right - text.length * (scale * 3 + 3)) / 2), y: this.grid.frame.bottom - (scale << 3), scale, color: COLOR_BG1 };
+      }
+    }
+  }
+
   wannaShoot(enable, input) {
     const H = this.hero;
     if (enable) {
@@ -694,10 +783,25 @@ export class Game {
     else if (input.left) delta = -SENSITIVITY;
     if (input.fire) H.pendingshot = 1;
 
+    let zapPressed = input.zap;
     if (H.state === HeroFlying || H.state === HeroPlaying) {
       this.cumulativerr = delta;
       if (delta > L.plMaxMove) delta = L.plMaxMove;
       if (delta < -L.plMaxMove) delta = -L.plMaxMove;
+      if (this.playback) {
+        // The recording replaces movement, fire and zap: (delta << 2) + fire + 2 * zap per step.
+        this.textStuff(this.recordCount);
+        if (this.recordCount < this.playback.count) {
+          const m = this.playback.moves[this.recordCount++];
+          H.pendingshot = m & 1;
+          zapPressed = (m & 2) !== 0;
+          delta = m >> 2;
+        } else {
+          this.playbackDone = true;
+          H.state = HeroDead;
+          H.lives = 0;
+        }
+      }
       this.cumulativerr -= delta;
       H.rawpos += delta;
       if (H.rawpos < 0) {
@@ -789,7 +893,7 @@ export class Game {
 
     if (H.state === HeroPlaying) {
       H.superzapping = 0;
-      if (input.zap) {
+      if (zapPressed) {
         if (L.plSuperZaps > 0) {
           L.plSuperZaps--;
           H.superzapping = 1;                // every enemy that tests for a hit this step dies
@@ -1901,7 +2005,23 @@ export class Game {
       score: { value: this.hero.score, x: (S + 7) * 8 + 10, y: S + S + 4, scale: S, color: COLOR_BG1 },
       level: { value: this.level.lvNumber, x: (this.grid.frame.right >> 1) - 7 - 3, y: 7 * 2 + 4, scale: 7, color: COLOR_BG2 },
       message: this.messageScene(),
+      scoreToBeat: this.scoreToBeatScene(),
+      counters: this.counters ? [
+        { value: this.counters.total, x: this.grid.frame.right - 10, y: 60, scale: 5, color: this.level.lvColor === 5 ? COLOR_BG1 : COLOR_BG2 },
+        { value: this.counters.edge, x: this.grid.frame.right - 10, y: 80, scale: 5, color: this.level.lvColor === 5 ? COLOR_BG1 : COLOR_BG2 },
+      ] : [],
+      credit: this.credit,
       numbers: this.fsDrawn.map((d) => ({ ...d, color: COLOR_BG1 })),
+    };
+  }
+
+  // IncreaseScore's display, top right: rank and name at scale 2, the score at scale 4.
+  scoreToBeatScene() {
+    if (!this.scoreToBeat) return null;
+    const f = this.grid.frame, small = 1 + (15 >> 3), big = small * 2, color = this.level.lvColor === 5 ? COLOR_BG1 : COLOR_BG2;
+    return {
+      text: this.scoreToBeat.rank + this.scoreToBeat.name, x: f.right - 1 - 8 * (small * 3 + 3), y: (small << 2) + 4, textScale: small,
+      score: this.scoreToBeat.score, scoreX: f.right - (big + 7) + 1, scoreY: big * 6 + 5, scoreScale: big, color,
     };
   }
 
@@ -1929,6 +2049,8 @@ export class Game {
       megaStars: this.megaStars.map((st) => ({ ...st })), starTwist: this.starTwist.slice(), newStarTwist: this.newStarTwist.slice(), oldStarTwist: this.oldStarTwist.slice(), twister: this.twister, introPlan: this.introPlan.slice(), introRides: this.introRides,
       spikers: this.spikers.slice(0, this.grid.numsegs).map((s) => ({ ...s })), spikeRotAngle: this.spikeRotAngle,
       messageSteps: this.messageSteps, message: this.message, flyField: this.flyField, flySpike: this.flySpike,
+      restart: this.restart, scoretoBeatIndex: this.scoretoBeatIndex, scoreToBeat: this.scoreToBeat && { ...this.scoreToBeat }, counters: this.counters && { ...this.counters },
+      recordCount: this.recordCount, credit: this.credit && { ...this.credit }, finalDeathMode: this.finalDeathMode, highestLastLevel: this.highestLastLevel,
       shots: this.shots.map((s) => ({ ...s })),
       flippers: this.flippers.map((f) => ({ ...f })),
       stars: this.stars.map((s) => ({ ...s, index: s.index.slice(), direction: s.direction.slice() })),
