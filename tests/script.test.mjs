@@ -43,24 +43,24 @@ test('level 1 of the original script', () => {
   assert.deepEqual([level.flPoints, level.flCount, level.flProb, level.flSpeed, level.flRot, level.flColor], [150, 4, 1000, 67128, 2, 2]);
   assert.deepEqual([level.boredomCount, level.boredProb, level.endTimer], [2, 2062, 90]);
   assert.deepEqual(level.shColor, [1, 0, 6, 4, 5]);
-  assert.deepEqual(level.omitted, { fuseTankers: 0, pulsarTankers: 0, fuseballs: 0, pulsars: 0 });
+  assert.deepEqual([level.fuCount, level.puCount], [0, 0]);
   assert.equal(level.totalCount, 4);
   assert.deepEqual([level.spProb, level.spStart, level.spTop, level.spSpeed, level.spPlSpeed], [0, 120, 12, 67174, 327680], 'no spikes and no Spikers on level 1');
   assert.deepEqual([level.spPoints, level.spSpikePoints, level.spPlPoints, level.spPlasma, level.shPower], [50, 1, 200, 1, 3]);
   assert.deepEqual(level.spColor, [3, 0, 5]);
 });
 
-test('later levels: field cycle, colours, and what is still left out', () => {
+test('later levels: field cycle, colours and roster', () => {
   const script = createLevelScript(data);
   const l3 = loadLevel(script, 3), l5 = loadLevel(script, 5), l16 = loadLevel(script, 16), l17 = loadLevel(script, 17), l33 = loadLevel(script, 33);
   assert.deepEqual([l3.lvField, l3.flCount, l3.tk[0].count, l3.endTimer, l3.lvStBonus, l3.totalCount], [3, 5, 1, 64, 2000, 6]);
-  assert.deepEqual(l3.omitted, { fuseTankers: 0, pulsarTankers: 0, fuseballs: 0, pulsars: 0 }, 'level 3 has its whole original roster');
   assert.deepEqual([l5.spProb, l5.spStart, l5.tk[0].count, l5.totalCount], [62, 104, 2, 7]);
   assert.deepEqual([l16.lvField, l16.lvColor, l16.flCount, l16.fuCount, l16.flRot], [16, 1, 11, 2, 6]);
-  assert.equal(l16.omitted.fuseballs, 2, 'Fuseballs from level 11 are not simulated yet');
-  assert.equal(l16.totalCount, l16.flCount + l16.tk[0].count, 'and do not count toward clearing the level');
-  assert.deepEqual([l17.lvField, l17.lvColor, l17.lvBonus, l17.omitted.pulsars], [1, 2, 200, 5]);
-  assert.deepEqual([l33.omitted.fuseTankers, l33.tk[1].count, l33.tk[2].count], [2, 0, 0], 'Tankers carrying Fuseballs are held back too');
+  assert.equal(l16.fuCount, 2);
+  assert.equal(l16.totalCount, l16.flCount + l16.fuCount + l16.tk[0].count, 'everything owed counts toward clearing the level');
+  assert.deepEqual([l17.lvField, l17.lvColor, l17.lvBonus, l17.puCount, l17.fuCount], [1, 2, 200, 5, 0]);
+  assert.deepEqual([l33.tk[0].count, l33.tk[1].count, l33.tk[2].count], [0, 2, 0], 'Fuseball Tankers from level 33');
+  assert.equal(l33.totalCount, l33.flCount + l33.fuCount + l33.puCount + 2);
 });
 
 // (SubLevel - 1) ^ 0.7 is pow(-1, 0.7) on the first level of every cycle. In the shipped 1.1.1
@@ -73,7 +73,7 @@ test('the Tanker count on levels 1, 17 and 33 is 0, as in the shipped binary', (
     assert.equal(script.evaluate('iTank[0].count'), 0, '"min 0" raises it to 0');
     const level = loadLevel(script, n);
     assert.equal(level.tk[0].count, 0, 'level ' + n);
-    assert.equal(level.totalCount, level.flCount);
+    assert.equal(level.totalCount, level.flCount + level.fuCount + level.puCount + level.tk[1].count + level.tk[2].count);
   }
   script.loadLevel(2);
   assert.equal(script.evaluate('FlipTankCount'), 0, 'level 2: 0 ^ 0.7');

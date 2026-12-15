@@ -26,7 +26,7 @@ test('levels 1 to 10: the script parser gives the same values as the hand-worked
       endTimer: L.endTimer, boredomCount: L.boredomCount, boredProb: L.boredProb, showSpikesMsg: L.showSpikesMsg,
     }, row, 'level ' + row.level);
     assert.equal(L.totalCount, row.flippers + row.tankers);
-    assert.deepEqual(L.omitted, { fuseTankers: 0, pulsarTankers: 0, fuseballs: 0, pulsars: 0 }, 'levels 1 to 10 have their whole original roster');
+    assert.deepEqual([L.fuCount, L.puCount, L.tk[1].count, L.tk[2].count], [0, 0, 0, 0], 'no Fuseballs or Pulsars before level 11');
   }
   assert.deepEqual(table.rows.map((r) => r.tankers), [0, 0, 1, 1, 2, 2, 3, 3, 3, 4]);
   assert.deepEqual(table.rows.map((r) => r.spikeStart), [120, 120, 120, 112, 104, 96, 88, 80, 72, 64]);
