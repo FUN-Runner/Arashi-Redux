@@ -36,3 +36,6 @@ Build deterministic extraction and compare generated JSON to committed inventory
 - `research/geometry-lab.html`: standalone viewer with all recovered shape records, neutral test palette, provisional player lane marker, mouse capture/drag, wheel, keyboard, sensitivity/invert, focus-loss pause and manual resume. Not a finished ship renderer or game.
 - VABuffers.c explicitly says QuickTicks aliases TickCount(); DEFAULT_FRAMESPEED=3 in VA.h and GameLoop.c. With approximately 60 system ticks/sec, nominal original cadence is ~20 gameplay updates/sec. VABuffers.c VAStep advances ticker and marks late frames; browser engine should decouple simulation and rendering, not multiply original per-step constants by rendering FPS. Viewer now uses nominal 20 Hz; exact timing/play feel remains to verify. 
 - Existing ArashiJS GPLv2 port identified and recorded in SOURCES; no borrowed code. Original executable archive and emulated browser candidates identified, not executed. Owner-approved operating cadence recorded in README.
+
+## Owner licensing decision (supersedes earlier independent-only preference)
+GPLv2-compatible code and appropriately licensed media reuse are encouraged. ArashiJS is a priority implementation and audio candidate; see docs/LICENSING.md. No new third-party files have been imported yet.
