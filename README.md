@@ -27,7 +27,7 @@ Mouse horizontal movement; wheel alternative movement; left fire; right zap; mid
 5. Enhanced/Practice/Endless refinements; editor last.
 
 ## Source policy
-See docs/SOURCES.md. Use other projects for browser-conversion convenience, never silently replace original Arashi behavior. No unlicensed third-party code/assets. Preserve MIT upstream notices for reused Arashi material.
+See docs/SOURCES.md. Use other projects for browser-conversion convenience, never silently replace original Arashi behavior. Prefer licensed reuse over redundant implementation, including GPLv2-compatible code from ArashiJS. Project software uses GPL v2; original MIT notices and separate asset terms remain intact. No unlicensed third-party code/assets. See docs/LICENSING.md and THIRD_PARTY.md.
 
 ## Engineering / QA
 Proposed modular JS source with reproducible single-file index.html distribution, Canvas 2D initially, fixed-step seeded simulation with timestep validated against original, renderer separate from state, versioned save schema, local test runner and tuning/reference docs. Test deterministic replay, frame-rate independence, focus pause, held input, open vs closed rims, lane boundaries, collision, score/life rules, settings and save migration. Test browser play manually before release. No gameplay implementation yet.
