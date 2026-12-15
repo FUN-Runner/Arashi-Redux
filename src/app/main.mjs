@@ -65,14 +65,7 @@ export function startApp(data, win = window) {
 
   function describeLevel() {
     if (!game) { note.textContent = ''; return; }
-    const o = game.level.omitted, missing = [];
-    if (o.fuseballs) missing.push(o.fuseballs + ' Fuseballs');
-    if (o.pulsars) missing.push(o.pulsars + ' Pulsars');
-    if (o.fuseTankers) missing.push(o.fuseTankers + ' Fuseball Tankers');
-    if (o.pulsarTankers) missing.push(o.pulsarTankers + ' Pulsar Tankers');
-    note.textContent = `Level ${game.level.lvNumber}` + (missing.length
-      ? ` — the original also sends ${missing.join(', ')} here; not in this build yet.`
-      : ' — original enemy roster.');
+    note.textContent = `Level ${game.level.lvNumber}` + (game.level.doomsday === 1 ? ' — doomsday level: random field, restarts on a lost ship.' : ' — original enemy roster.');
   }
 
   function capture() {
@@ -194,6 +187,6 @@ export function startApp(data, win = window) {
   loadSettings();
   readOptions();
   resize();
-  showPanel('Arashi Redux', 'Classic slice for review: original fields, ship, shots, Flippers, Tankers, Spikers and spikes at the original 20 steps per second. Levels 1 to 10 have their full original enemy roster.', 'Start');
+  showPanel('Arashi Redux', 'Classic slice for review: original fields, ship, shots, Flippers, Tankers, Spikers, spikes, Fuseballs and Pulsars at the original 20 steps per second. Every level has its original enemy roster.', 'Start');
   win.requestAnimationFrame(frame);
 }

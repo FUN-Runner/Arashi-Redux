@@ -23,7 +23,8 @@ test('spikes are laid once per level from the script: none on level 3, short one
   assert.equal(scene.lines.filter((v, i) => i % 5 === 4 && v === 7).length, 16 + 16, 'spikes are drawn in the first background colour');
   l4.spikers[3].top = 100;
   l4.hero.lanestat[l4.hero.lane] = 1;                    // lose a ship
-  runUntil(l4, (x) => x.hero.state === HeroPlaying && x.hero.dropdepth === 0 && x.frameCounter > 60, () => input(), 300);
+  const start = l4.frameCounter;
+  runUntil(l4, (x) => x.hero.state === HeroPlaying && x.hero.dropdepth === 0 && x.frameCounter > start + 60, () => input(), 300);
   assert.equal(l4.spikers[3].top, 100, 'a new ship does not restore the spikes');
   assert.equal(l4.spikers[5].top, 112);
 });

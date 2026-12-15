@@ -28,7 +28,10 @@ export function loadLevel(script, number) {
     flPoints: ev('iFlipperPoints'), flCount: ev('iFlipperCount'), flProb: ev('iFlipperProb'),
     flSpeed: ev('iFlipperSpeed'), flRot: ev('iFlipperRot'), flColor: ev('iFlipperColor'),
     tk: [tank(0), tank(1), tank(2)],
-    fuCount: ev('iFuseCount'), puCount: ev('iPulsarCount'),
+    fuPoints: ev('iFusePoints'), fuBullseye: ev('iFuseBullseye'), fuCount: ev('iFuseCount'), fuProb: ev('iFuseProb'),
+    fuWarpP: ev('iFuseWarpP'), fuPlayerPlus: ev('iFusePlayerPlus'), fuColor: [0, 1, 2, 3, 4].map((n) => ev(`iFuseColor[${n}]`)),
+    puPoints: ev('iPulsarPoints'), puCount: ev('iPulsarCount'), puProb: ev('iPulsarProb'), puSpeed: ev('iPulsarSpeed'),
+    puRot: ev('iPulsarRot'), puColor: ev('iPulsarColor'), puTime: ev('iPulsarTime'), puPulsDepth: ev('iPulsarPulsDepth'),
     spPoints: ev('iSpikerPoints'), spProb: ev('iSpikerProb'), spSpeed: ev('iSpikerSpeed'), spStart: ev('iSpikerStart'),
     spTop: ev('iSpikerTop'), spPlasma: ev('iSpikerPlasma'), spPlSpeed: ev('iSpikerPlSpeed'), spPlPoints: ev('iSpikerPlPoints'),
     spSpikePoints: ev('iSpikerSpikePoints'), spColor: [0, 1, 2].map((n) => ev(`iSpikerColor[${n}]`)),
@@ -37,16 +40,7 @@ export function loadLevel(script, number) {
     allowArcadeRestart: ev('iAllowArcadeRestart'),
     activeCount: 0, totalCount: 0, starCount: 0, edgeCount: 0, probIncrease: 0,
   };
-  // What the original would also send on this level but is not simulated yet: Fuseballs,
-  // Pulsars and the Tankers that carry them. Flippers, Flipper Tankers and Spikers are simulated.
-  level.omitted = {
-    fuseTankers: Math.max(0, level.tk[1].count), pulsarTankers: Math.max(0, level.tk[2].count),
-    fuseballs: Math.max(0, level.fuCount), pulsars: Math.max(0, level.puCount),
-  };
-  level.tk[1].count = 0;
-  level.tk[2].count = 0;
-  // Original: totalCount = flCount + fuCount + puCount + all tanker counts. Enemies that are not
-  // simulated cannot be destroyed, so they are left out of the count.
-  level.totalCount = level.flCount + level.tk[0].count;
+  // STLoadLevel: everything owed on the level, Tankers included.
+  level.totalCount = level.flCount + level.fuCount + level.puCount + level.tk.reduce((n, t) => n + t.count, 0);
   return level;
 }

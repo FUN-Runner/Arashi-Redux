@@ -8,14 +8,20 @@ test('one step is three system ticks, about a twentieth of a second', () => {
   assert.ok(Math.abs(STEP_MS - 49.875) < 0.001);
 });
 
-test('a new game: three ships, field rides in for 31 steps, then play', () => {
+test('a new game: three ships, starfield for 50 steps, field rides in for 32, then play', () => {
   const g = new Game(data, { seed: 5 });
   assert.deepEqual([g.phase, g.hero.lives, g.hero.score, g.level.lvNumber, g.fieldVisible], ['intro', 3, 0, 1, false]);
   const distances = [];
-  let steps = 0;
-  while (g.phase === 'intro') { distances.push(g.fieldDistance); g.step(); steps++; }
-  assert.equal(steps, 32);
-  assert.deepEqual(distances.slice(0, 3), [240, 232, 224]);
+  let steps = 0, fieldFrom = -1;
+  while (g.phase === 'intro') {
+    distances.push(g.fieldDistance);
+    g.step();
+    steps++;
+    if (fieldFrom < 0 && g.dl.lines.length) fieldFrom = steps;
+  }
+  assert.equal(steps, 82, '50 starfield steps, 30 ride steps, 1 at distance 0, 1 showing the still field');
+  assert.equal(fieldFrom, 51, 'the field shows from the first ride step, in the dimmest shade (FieldRide clamps its colour to 6)');
+  assert.deepEqual(distances.slice(50, 53), [240, 232, 224]);
   assert.deepEqual(distances.slice(-3), [8, 0, 0]);
   assert.deepEqual([g.hero.lives, g.fieldVisible, g.hero.state], [2, true, HeroPlaying], 'one ship enters the field');
   assert.deepEqual(g.colors[8], [0, 0, 65535], 'level 1 uses the blue field colours');
@@ -94,7 +100,8 @@ test('a ship lost keeps the level: enemies already destroyed stay destroyed', ()
   g.level.flCount = 3; g.level.totalCount = 3;              // one of four already shot
   placeFlipper(g, { vertex: 3, depth: 40 });
   g.hero.lanestat[g.hero.lane] = 1;
-  runUntil(g, (x) => x.hero.state === HeroPlaying && x.hero.dropdepth === 0 && x.frameCounter > 40, () => input(), 300);
+  const start = g.frameCounter;
+  runUntil(g, (x) => x.hero.state === HeroPlaying && x.hero.dropdepth === 0 && x.frameCounter > start + 40, () => input(), 300);
   assert.deepEqual([g.level.lvNumber, g.level.flCount, g.level.totalCount], [1, 3, 3]);
   assert.equal(g.flippers.every((f) => f.state === INACTIVE), true);
   assert.equal(g.shots.length, 0);
