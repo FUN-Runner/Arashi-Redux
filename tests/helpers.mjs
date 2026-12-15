@@ -17,9 +17,29 @@ export function playing(opts = {}) {
 // Remove every enemy still owed on the level (Flippers and Tankers) and stop new Spikers.
 export function clearRoster(game) {
   game.level.flCount = 0;
+  game.level.fuCount = 0;
+  game.level.puCount = 0;
   for (const t of game.level.tk) t.count = 0;
   game.level.spProb = 0;
   game.level.totalCount = 0;
+}
+
+// Put a Fuseball on the field. level is depth << 4; sublane 0..255 across the lane.
+export function placeFuseball(game, { lane, depth = 60, sublane = 128, mode = 1, slot = 0, lanespeed = 0, levelspeed = 0 }) {
+  const b = game.fuseballs[slot];
+  Object.assign(b, { activeflag: 1, mode, lane, sublane, level: depth << 4, warplevel: 0, lanespeed, levelspeed, rotation: 0 });
+  game.numBalls = game.fuseballs.filter((x) => x.activeflag).length;
+  return b;
+}
+
+// Put a Pulsar on the field hanging from a vertex.
+export function placePulsar(game, { vertex, depth = 60, direction = game.level.puRot, slot = 0, pulscounter = 0 }) {
+  const p = game.pulsars[slot];
+  Object.assign(p, { state: ACTIVE, vertex, levelF: depth << 16, mirror: 0, direction, pulscounter });
+  p.rotation = direction < 0 ? game.grid.nextSeg[vertex] : game.grid.prevSeg[vertex];
+  p.lane = game.grid.laneSel[vertex][p.rotation];
+  game.activePulsars = game.pulsars.filter((x) => x.state !== INACTIVE).length;
+  return p;
 }
 
 // A game in play with no enemies owed, for testing the player alone.
@@ -48,6 +68,8 @@ export function pilotInput(game) {
     let best = Infinity;
     for (const f of game.flippers) if (f.state === ACTIVE && f.levelF < best) { best = f.levelF; target = f.lane; }
     for (const t of game.tankers) if (t.state === ACTIVE && t.levelF < best) { best = t.levelF; target = t.lane; }
+    for (const p of game.pulsars) if (p.state === ACTIVE && p.levelF < best) { best = p.levelF; target = p.lane; }
+    for (const b of game.fuseballs) if (b.activeflag && b.mode > 0 && (b.level << 12) < best && b.sublane > 64 && b.sublane < 192) { best = b.level << 12; target = b.lane; }
   } else if (game.phase === 'fly' || game.phase === 'spikemsg') {
     let best = -1, bestDistance = Infinity;
     for (let i = 0; i < n; i++) {

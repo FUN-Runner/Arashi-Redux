@@ -46,7 +46,7 @@ export function render(ctx, game, lineScale = 1) {
   // Static layer first (field, score, spare ships, level number), then this step's vectors.
   const scene = game.staticScene();
   for (let i = 0; i < scene.lines.length; i += 5) add(scene.lines[i + 4], scene.lines[i], scene.lines[i + 1], scene.lines[i + 2], scene.lines[i + 3]);
-  for (const item of [scene.score, scene.level]) {
+  for (const item of [scene.score, scene.level, ...(scene.numbers || [])]) {
     const l = numberLines(item.value, item.x, item.y, item.scale);
     for (let i = 0; i < l.length; i += 4) add(item.color, l[i], l[i + 1], l[i + 2], l[i + 3]);
   }

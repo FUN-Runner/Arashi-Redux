@@ -231,6 +231,49 @@ ok(seen.message > 0 && seen.phases.includes('fly5'), 'warning shown, then the ri
 ok(await page.evaluate(() => window.__arashi.game.spikers.slice(0, 15).every((sp) => sp.top === 96)), 'level 6 lays its own spikes at depth 96');
 await shot('11-level6');
 
+// Later levels: Fuseballs on level 11, Pulsars on 17, Fuseball Tankers on 33. A pilot inside the
+// page flies each for a while through the real input layer, loop and renderer.
+for (const [lv, check] of [[11, 'fuseballs'], [17, 'pulsars'], [33, 'fuseTankers']]) {
+  await page.goto(url + '&level=' + lv);
+  await page.click('#primary');
+  s = await waitFor((x) => x.phase === 'play' && x.level === lv, 'level ' + lv + ' in play', 30000);
+  ok(/original enemy roster/.test(s.note), 'level ' + lv + ' note');
+  await page.evaluate(() => {
+    const a = window.__arashi, seen = window.__seen = { fuseballs: 0, pulsars: 0, blanked: 0, fuseKills: 0, pulsKills: 0, fuseTankers: 0, numbers: 0 };
+    a.game.hero.lives = 5;
+    a.input.mouseDown(0);
+    window.__pilot = setInterval(() => {
+      const g = a.game, n = g.grid.numsegs, H = g.hero;
+      if (a.mode !== 'running' || g.phase !== 'play') return;
+      seen.fuseballs = Math.max(seen.fuseballs, g.numBalls);
+      seen.pulsars = Math.max(seen.pulsars, g.activePulsars);
+      seen.blanked = Math.max(seen.blanked, H.lanemissing.filter(Boolean).length);
+      seen.fuseTankers = Math.max(seen.fuseTankers, g.tankers.filter((t) => t.state === 2 && t.tanktype === 1).length);
+      seen.numbers = Math.max(seen.numbers, g.staticScene().numbers.length);
+      seen.score = g.hero.score;
+      let target = null, best = Infinity;
+      for (const f of g.flippers) if (f.state === 2 && f.levelF < best) { best = f.levelF; target = f.lane; }
+      for (const t of g.tankers) if (t.state === 2 && t.levelF < best) { best = t.levelF; target = t.lane; }
+      for (const p of g.pulsars) if (p.state === 2 && p.levelF < best) { best = p.levelF; target = p.lane; }
+      for (const b of g.fuseballs) if (b.activeflag && b.mode > 0 && (b.level << 12) < best && b.sublane > 64 && b.sublane < 192) { best = b.level << 12; target = b.lane; }
+      a.input.keyUp('KeyA'); a.input.keyUp('KeyD');
+      if (target !== null) { let d = target - H.lane; if (g.grid.wraps) { if (d > n / 2) d -= n; if (d < -n / 2) d += n; } if (d > 0) a.input.keyDown('KeyD'); else if (d < 0) a.input.keyDown('KeyA'); }
+      if (g.hero.lives < 2) g.hero.lives = 2;
+    }, 25);
+  });
+  await page.waitForFunction((c) => window.__seen[c] > 0, check, { timeout: 90000 });
+  await page.waitForTimeout(1500);
+  await shot(`${12 + [11, 17, 33].indexOf(lv)}-level${lv}`);
+  const seen = await page.evaluate(() => { clearInterval(window.__pilot); window.__arashi.input.clear(); return window.__seen; });
+  if (lv === 11) ok(seen.fuseballs > 0, 'Fuseballs appear on level 11');
+  if (lv === 17) {
+    ok(seen.pulsars > 0, 'Pulsars appear on level 17');
+    await page.waitForTimeout(10);
+  }
+  if (lv === 33) ok(seen.fuseTankers > 0, 'a Fuseball Tanker appears on level 33');
+  await page.keyboard.press('KeyP');
+}
+
 const version = browser.version();
 await browser.close();
 console.log(`${engine} ${version}: ${checks} checks passed; pointer capture ${capture ? 'granted' : 'not granted in this automation run (drag mode exercised)'}; console problems: ${problems.length ? problems.join(' | ') : 'none'}`);
