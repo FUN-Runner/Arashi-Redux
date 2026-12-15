@@ -14,6 +14,10 @@ export const RECORDS_KEY = 'arashi-redux.records.v1';
 // Arcade progress and statistics (M4A): a key of their own, so older builds sharing the score tables
 // never overwrite them.
 export const PROGRESS_KEY = 'arashi-redux.progress.v1';
+// Suspended runs (M4B): one key per mode, apart from everything else, so writing or removing one never
+// touches the settings, the score tables, the original saved games or the progress.
+export const SUSPEND_KEY_PREFIX = 'arashi-redux.suspend.v1.';
+export const suspendKey = (mode) => SUSPEND_KEY_PREFIX + mode;
 
 function read(store, key) {
   try {
@@ -84,6 +88,31 @@ export class Storage {
   updateProgress(change, current, lastStored = true) {
     const progress = change(lastStored ? this.loadProgress() : current);
     return { progress, stored: this.saveProgress(progress) };
+  }
+
+  // Suspended runs. load: { value (parsed or null), unreadable (true if the text is not JSON) }; the
+  // text is never moved or changed here: a run that cannot be resumed stays until the player discards
+  // or replaces it.
+  loadSuspended(mode) {
+    let text = null;
+    try { text = this.store.getItem(suspendKey(mode)); } catch { return { value: null, unavailable: true }; }
+    if (text === null) return { value: null, text };
+    try { return { value: JSON.parse(text), text }; } catch { return { value: null, unreadable: true, text }; }
+  }
+  // Written, then read back and compared: true only if the stored text is exactly what was written.
+  // A refused write (storage full, private mode) leaves whatever was there before.
+  saveSuspended(mode, record) {
+    const text = JSON.stringify(record);
+    try { this.store.setItem(suspendKey(mode), text); return this.store.getItem(suspendKey(mode)) === text; } catch { return false; }
+  }
+  // Removed, and checked to be gone. expectText: remove only if the stored text is still this one
+  // (another tab may have replaced it meanwhile).
+  removeSuspended(mode, expectText = undefined) {
+    try {
+      if (expectText !== undefined && this.store.getItem(suspendKey(mode)) !== expectText) return false;
+      this.store.removeItem(suspendKey(mode));
+      return this.store.getItem(suspendKey(mode)) === null;
+    } catch { return false; }
   }
 
   keepCorrupt(key, text) {

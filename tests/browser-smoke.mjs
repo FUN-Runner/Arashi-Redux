@@ -725,6 +725,162 @@ ok(await page.evaluate((n) => JSON.parse(localStorage.getItem('arashi-redux.prog
 await page.goto(plain);
 await page.selectOption('#game-mode', '0');
 
+// ---- M4B: suspended runs (issue #18). ----
+const SK = (m) => 'arashi-redux.suspend.v1.' + m;
+const stored = (m = 'arcade') => page.evaluate((k) => localStorage.getItem(k), SK(m));
+const legacy = () => page.evaluate(() => ['arashi-redux.records.v1', 'arashi-redux.progress.v1'].map((k) => localStorage.getItem(k)).join('\n'));
+const idle = () => page.waitForFunction(() => !window.__arashi.suspendBusy, null, { timeout: 30000 });
+const listText = () => page.textContent('#suspend-list');
+await page.goto(plain);
+await page.evaluate(() => { localStorage.removeItem('arashi-redux.suspend.v1.arcade'); localStorage.removeItem('arashi-redux.suspend.v1.practice'); });
+await page.goto(plain);
+ok((await listText()).trim() === 'None.', 'no suspended run listed at first');
+await toArcadeGame();
+await page.keyboard.down('KeyD'); await page.keyboard.down('Space'); await page.waitForTimeout(600); await page.keyboard.up('KeyD'); await page.keyboard.up('Space');
+await page.keyboard.press('KeyP');
+await page.selectOption('#sensitivity', '7');                      // an option change during the run
+await page.selectOption('#autofire', 'always');                    // assisted
+await press1('primary');
+await waitShell((x) => x.kind === 'running', 'resumed');
+await page.waitForTimeout(500);
+await page.keyboard.press('KeyP');
+ok(await page.evaluate(() => { const b = document.getElementById('suspend-run'); return !b.hidden && !b.disabled && b.getAttribute('aria-describedby') === 'suspend-reason'; }), 'pause menu: Suspend run offered');
+await shot('50-pause-suspend');
+const susp0 = await page.evaluate(() => { const a = window.__arashi; return { hash: a.stateHash(), id: a.run.id, steps: a.run.steps, games: a.progress.stats.games.arcade, frame: a.game.frameCounter, changes: a.replay.optionChanges.length }; });
+const legacyBefore = await legacy();
+ok(susp0.changes > 0, 'the run has an option change to carry');
+await press1('suspend-run');
+await waitShell((x) => x.kind === 'panel', 'back to the options after suspending');
+ok(/Run suspended and stored/.test(await page.textContent('#status')) && /Run suspended: Arcade, level \d+/.test(await page.textContent('#panel-text')), 'suspended: says so, back at the options');
+ok(await page.evaluate(([k, b]) => { const r = JSON.parse(localStorage.getItem(k)); return r.format === 1 && r.id === b.id && r.stepCount === b.steps && r.run.assisted && r.check === b.hash; }, [SK('arcade'), susp0]), 'stored: this run, every step, assisted, with its state check');
+ok(await legacy() === legacyBefore && await page.evaluate((n) => window.__arashi.progress.stats.games.arcade === n, susp0.games), 'scores, saved games and progress untouched; the game is not counted');
+ok(/Arcade, level \d+, score \d+/.test(await listText()), 'listed under Game');
+await page.goto(plain);
+await page.waitForTimeout(600);
+ok((await state()).mode === 'panel' && await page.evaluate(() => window.__arashi.screen === null) && await stored() !== null, 'reload: nothing resumes by itself');
+await shot('51-suspended-list');
+await page.selectOption('#autofire', 'off');
+await page.evaluate(() => window.__setPad([0]));                   // fire held on the pad while restoring
+await page.waitForTimeout(150);
+const clock0 = await page.evaluate(() => window.__arashi.audioClock);
+await page.focus('#primary');
+reached = false;
+for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press('Tab'); reached = await page.evaluate(() => document.activeElement && document.activeElement.id === 'resume-arcade'); }
+ok(reached, 'Resume suspended run is reachable with Tab');
+await page.keyboard.press('Enter');
+await idle();
+await waitShell((x) => x.kind === 'paused', 'restored, paused');
+ok(await page.evaluate((h) => window.__arashi.stateHash() === h, susp0.hash), 'restored exactly: the same game state');
+ok(await stored() === null, 'taken out of storage: it can be resumed once');
+ok(await page.evaluate((b) => { const a = window.__arashi; return a.run.id === b.id && a.run.steps === b.steps && a.run.assisted && a.run.resumed && !a.run.ended && a.replay.optionChanges.length >= b.changes; }, susp0), 'the same run: identity, steps, assisted flag, option changes');
+ok(await page.evaluate(() => { const i = window.__arashi.input; return i.held.size === 0 && !i.autofireOn && !i.button && !i.pad.fire && !i.pad.left && !i.pad.right; }), 'nothing held or queued');
+ok(await page.evaluate((c) => window.__arashi.audioClock === c, clock0), 'no sound replayed while rebuilding');
+ok(/Suspended run restored/.test(await page.textContent('#panel-text')) && await page.evaluate(() => document.activeElement.id === 'primary'), 'says so; focus on Resume');
+await shot('52-run-restored');
+const sf0 = await page.evaluate(() => window.__arashi.game.frameCounter);
+await page.waitForTimeout(1000);
+ok(await page.evaluate((f) => window.__arashi.game.frameCounter === f, sf0), 'paused: no time passes, none is owed');
+await press1('primary');
+const st0 = Date.now();
+await waitShell((x) => x.kind === 'running', 'running again');
+await page.waitForTimeout(500);
+const ran = await page.evaluate((f) => window.__arashi.game.frameCounter - f, sf0), elapsed = (Date.now() - st0) / 1000;
+ok(ran > 0 && ran <= elapsed * 20.05 + 9, `no catch-up: ${ran} steps in ${elapsed.toFixed(2)} s`);
+ok(await page.evaluate(() => !window.__arashi.input.pad.fire), 'the pad fire held since susp0 is ignored until released');
+await page.evaluate(() => window.__setPad([]));
+await page.keyboard.press('KeyP');
+await press1('end-game');
+ok(await page.evaluate((n) => window.__arashi.progress.stats.games.arcade === n + 1, susp0.games), 'ending the resumed run counts it once');
+await page.goto(plain);
+ok((await listText()).trim() === 'None.' && await stored() === null, 'a finished run is never listed again');
+await page.evaluate(() => { window.__fakePad = null; });
+// Replacing asks first; Cancel keeps everything; a refused write keeps the old run and the game.
+await toArcadeGame();
+await page.keyboard.press('KeyP'); await press1('suspend-run');
+await waitShell((x) => x.kind === 'panel', 'first run suspended');
+const firstText = await stored();
+await toArcadeGame();
+await page.keyboard.press('KeyP');
+await press1('suspend-run');
+ok(!(await page.locator('#confirm-row').isHidden()) && /Replace the suspended Arcade run/.test(await page.textContent('#confirm-text')) && await page.evaluate(() => document.activeElement.id === 'confirm-no'), 'replacing another suspended run asks first (focus on Cancel)');
+await press1('confirm-no');
+ok((await state()).mode === 'paused' && await stored() === firstText, 'Cancel: still paused, the stored run unchanged');
+await page.evaluate(() => { const real = Storage.prototype.setItem; window.__realSetItem = real; Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('arashi-redux.suspend')) throw new DOMException('full', 'QuotaExceededError'); return real.call(this, k, v); }; });
+await press1('suspend-run'); await press1('confirm-yes'); await idle();
+ok(/could not be suspended: this browser refused/.test(await page.textContent('#status')) && (await state()).mode === 'paused' && await stored() === firstText, 'refused write: message, still paused, the old run kept');
+await page.evaluate(() => { Storage.prototype.setItem = window.__realSetItem; });
+const secondId = await page.evaluate(() => window.__arashi.run.id);
+await press1('suspend-run'); await press1('confirm-yes');
+await waitShell((x) => x.kind === 'panel', 'replaced');
+ok(await page.evaluate(([k, id]) => JSON.parse(localStorage.getItem(k)).id === id, [SK('arcade'), secondId]), 'Yes: replaced by this run');
+// Two tabs press Resume together: one gets the run.
+await page.goto(plain);
+// A second tab in the same profile (same storage): a window the page opens.
+const [page2] = await Promise.all([page.waitForEvent('popup'), page.evaluate((u) => { window.open(u, '_blank'); }, plain)]);
+await page2.waitForFunction(() => window.__arashi && document.getElementById('resume-arcade'), null, { timeout: 30000 });
+const locks = await page.evaluate(() => !!(navigator.locks && navigator.locks.request));
+await Promise.all([page.evaluate(() => document.getElementById('resume-arcade').click()), page2.evaluate(() => document.getElementById('resume-arcade').click())]);
+for (const pg of [page, page2]) await pg.waitForFunction(() => !window.__arashi.suspendBusy, null, { timeout: 30000 });
+const tabs = await Promise.all([page, page2].map((pg) => pg.evaluate(() => ({ mode: window.__arashi.mode, status: document.getElementById('status').textContent }))));
+ok(tabs.filter((t) => t.mode === 'paused').length === 1 && tabs.some((t) => /no suspended Arcade run|changed in another tab/.test(t.status)), 'two tabs at once: exactly one resumes (' + (locks ? 'Web Locks' : 'no Web Locks: guarded removal') + ')');
+await page2.close();
+// Records that cannot be resumed are reported and kept until discarded.
+await page.goto(plain);
+await toArcadeGame();
+await page.keyboard.press('KeyP'); await press1('suspend-run');
+await waitShell((x) => x.kind === 'panel', 'suspended for the damage checks');
+const validText = await stored();
+await page.evaluate(([k, t]) => { const r = JSON.parse(t); r.start.seed += 1; localStorage.setItem(k, JSON.stringify(r)); }, [SK('arcade'), validText]);
+await page.goto(plain);
+const damaged = await stored();
+await press1('resume-arcade'); await idle();
+ok(/could not be restored exactly/.test(await page.textContent('#status')) && await stored() === damaged && (await state()).mode === 'panel', 'a record that does not rebuild exactly: refused, kept');
+for (const [label, make, re] of [
+  ['another version', (t) => { const r = JSON.parse(t); r.format = 99; return JSON.stringify(r); }, /another version/],
+  ['the wrong mode', (t) => { const r = JSON.parse(t); r.mode = 'practice'; return JSON.stringify(r); }, /wrong mode/],
+  ['unreadable text', () => '{"format":1,', /unreadable/],
+]) {
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [SK('arcade'), make(validText)]);
+  await page.goto(plain);
+  ok(re.test(await listText()) && await page.evaluate(() => document.getElementById('resume-arcade').disabled) && await stored() === make(validText), `${label}: reported, cannot be resumed, kept`);
+}
+await press1('discard-arcade');
+ok(/Discard the suspended Arcade run/.test(await page.textContent('#confirm-text')), 'Discard asks first');
+await press1('confirm-yes');
+ok(await stored() === null && (await listText()).trim() === 'None.', 'discarded');
+// Review starts neither resume nor suspend.
+await page.evaluate(([k, v]) => localStorage.setItem(k, v), [SK('arcade'), validText]);
+await page.goto(url);
+ok(await page.evaluate(() => document.getElementById('resume-arcade').disabled), 'review start: the suspended run cannot be resumed');
+await press1('primary');
+await waitShell((x) => x.phase === 'play', 'review play', 30000);
+await page.keyboard.press('KeyP');
+ok(await page.evaluate(() => document.getElementById('suspend-run').disabled) && /Review starts are never recorded/.test(await page.textContent('#suspend-reason')), 'review start: Suspend run disabled, with the reason');
+ok(await stored() === validText, 'the stored run untouched by the review start');
+// Practice has its own slot; resuming it switches the mode.
+await page.goto(plain);
+await page.selectOption('#game-mode', '1');
+await toArcadeGame();
+await page.keyboard.press('KeyP'); await press1('suspend-run');
+await waitShell((x) => x.kind === 'panel', 'Practice suspended');
+ok(await stored('practice') !== null && await stored() === validText, 'Practice suspended in its own slot; the Arcade one unchanged');
+await page.selectOption('#game-mode', '0');
+await page.goto(plain);
+await press1('resume-practice'); await idle();
+await waitShell((x) => x.kind === 'paused', 'Practice restored');
+ok(await page.evaluate(() => window.__arashi.game.restart === 1 && window.__arashi.settings.restart === 1 && document.getElementById('game-mode').value === '1'), 'resuming the Practice run switches to Practice');
+await press1('end-game');
+await page.goto(plain);
+await page.selectOption('#game-mode', '0');
+// Narrow screens: everything fits.
+await page.setViewportSize({ width: 390, height: 844 });
+await page.goto(plain);
+ok(await page.evaluate(() => { const p = document.getElementById('panel'), r = p.getBoundingClientRect(); return [...p.querySelectorAll('select, button, input, #suspend-list li')].every((el) => el.getBoundingClientRect().right <= r.right + 1); }), 'narrow screen (390 px): every control fits');
+await page.evaluate(() => document.getElementById('suspend-list').scrollIntoView({ block: 'center' }));
+await shot('53-narrow-suspended-list');
+await page.setViewportSize({ width: 1100, height: 860 });
+await page.evaluate(() => localStorage.removeItem('arashi-redux.suspend.v1.arcade'));
+
 // The visual lab page.
 const lab = 'file://' + fileURLToPath(new URL('../dist/visual-lab.html', import.meta.url)).split('/').map(encodeURIComponent).join('/');
 await page.goto(lab + '?scene=level-40&view=looks&look=redux');
@@ -745,5 +901,5 @@ ok(foreign.length === 0, 'no requests beyond the page itself (' + requests.lengt
 
 const version = browser.version();
 await browser.close();
-console.log(`${engine} ${version}: ${checks} checks passed; auto-resume ${autoResumed ? 'resumed' : 'not exercised (page without focus headless)'}; audio clock ${audioClockRuns ? 'running' : 'not running'}; pointer capture ${capture ? 'granted' : 'not granted in this automation run (drag mode exercised)'}; console problems: ${problems.length ? problems.join(' | ') : 'none'}`);
+console.log(`${engine} ${version}: ${checks} checks passed; Web Locks ${locks ? 'available' : 'not available'}; auto-resume ${autoResumed ? 'resumed' : 'not exercised (page without focus headless)'}; audio clock ${audioClockRuns ? 'running' : 'not running'}; pointer capture ${capture ? 'granted' : 'not granted in this automation run (drag mode exercised)'}; console problems: ${problems.length ? problems.join(' | ') : 'none'}`);
 if (problems.length) process.exit(1);
