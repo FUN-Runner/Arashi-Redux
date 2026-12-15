@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Browser storage for settings, score tables and saved games (localStorage, versioned keys).
+// Nothing is sent anywhere. A record that cannot be read is kept under a ".corrupt" key and the
+// defaults are used instead.
+import { checkRecords, checkSettings } from '../shell/records.mjs';
+
+export const SETTINGS_KEY = 'arashi-redux.settings.v2';
+export const LEGACY_SETTINGS_KEY = 'arashi-redux.controls.v1';
+export const RECORDS_KEY = 'arashi-redux.records.v1';
+
+function read(store, key) {
+  try {
+    const text = store.getItem(key);
+    if (text === null) return { value: null };
+    return { value: JSON.parse(text) };
+  } catch (e) {
+    let text = null;
+    try { text = store.getItem(key); } catch { /* unavailable */ }
+    return { value: null, corrupt: text };
+  }
+}
+
+function write(store, key, value) {
+  try { store.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
+}
+
+export class Storage {
+  constructor(store, data) { this.store = store; this.data = data; this.problems = []; }
+
+  loadSettings() {
+    let { value, corrupt } = read(this.store, SETTINGS_KEY);
+    if (corrupt !== undefined && corrupt !== null) { this.keepCorrupt(SETTINGS_KEY, corrupt); value = null; }
+    let legacy = false;
+    if (value === null) {
+      const old = read(this.store, LEGACY_SETTINGS_KEY);
+      if (old.value) { value = old.value; legacy = true; }
+    }
+    const { settings, problems } = checkSettings(value);
+    this.problems.push(...problems);
+    if (legacy) { this.saveSettings(settings); try { this.store.removeItem(LEGACY_SETTINGS_KEY); } catch { /* ignore */ } }
+    return settings;
+  }
+
+  saveSettings(settings) { return write(this.store, SETTINGS_KEY, settings); }
+
+  loadRecords() {
+    const { value, corrupt } = read(this.store, RECORDS_KEY);
+    if (corrupt !== undefined && corrupt !== null) this.keepCorrupt(RECORDS_KEY, corrupt);
+    const { records, problems } = checkRecords(value, this.data);
+    this.problems.push(...problems);
+    return records;
+  }
+
+  saveRecords(records) { return write(this.store, RECORDS_KEY, records); }
+
+  keepCorrupt(key, text) {
+    this.problems.push(key + ': unreadable, kept as ' + key + '.corrupt');
+    try { this.store.setItem(key + '.corrupt', text); } catch { /* ignore */ }
+  }
+}
+
+// A stand-in when localStorage is unavailable (private windows, file:// restrictions).
+export class MemoryStore {
+  constructor() { this.map = new Map(); }
+  getItem(k) { return this.map.has(k) ? this.map.get(k) : null; }
+  setItem(k, v) { this.map.set(k, String(v)); }
+  removeItem(k) { this.map.delete(k); }
+}

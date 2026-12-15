@@ -103,4 +103,4 @@ Browser (`tests/browser-smoke.mjs`, extended with levels 11, 17 and 33 flown by 
 Screenshots: `docs/evidence/m2b/` (`staged-level40-new-enemies.png` is staged with one of each new enemy placed by hand; the others are from play). No manual play, no Safari.
 
 ## The starfield between levels
-Issue #7 asks for the missing inter-level starfield as a separate fidelity task. The source explains the 2.5-second gap measured in the footage: `CreateFit` animates a starfield for about 50 steps while it builds the new field, before the field flies in. It is implemented on its own stacked branch (`feature/m2b-starfield-intermission`, docs/STARFIELD_INTERMISSION.md) because it changes step timing on every level.
+Issue #7 asks for the missing inter-level starfield as a separate fidelity task. The source explains the 2.5-second gap measured in the footage: `CreateFit` animates a starfield for about 51 steps (corrected from 50 in M3A) while it builds the new field, before the field flies in. It is implemented on its own stacked branch (`feature/m2b-starfield-intermission`, docs/STARFIELD_INTERMISSION.md) because it changes step timing on every level.

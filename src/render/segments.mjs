@@ -80,10 +80,24 @@ export function numberLines(value, x, y, scale, out = []) {
   return out;
 }
 
-// VADrawText: characters run rightward from (x, y), scale * 3 + 3 apart; upper case only.
-export function textLines(text, x, y, scale, out = []) {
-  const u = scale + 1;
+// Seven digits with leading zeros, the low digit at x (Highscores.c draws 1000000, then 0, then the
+// score over the same cells).
+export function paddedNumberLines(value, x, y, scale, width = 7, out = []) {
+  let num = Math.abs(Math.trunc(value));
+  for (let k = 0; k < width; k++) {
+    digitLines(num % 10, x, y, scale, out);
+    num = Math.trunc(num / 10);
+    x -= scale + 7;
+  }
+  return out;
+}
+
+// VADrawText: characters run rightward from (x, y), scale * 3 + 3 apart; upper case only. Like the
+// original it stops at the first character that would not fit before `right`.
+export function textLines(text, x, y, scale, out = [], right = Infinity) {
+  const u = scale + 1, step = scale * 3 + 3;
   for (const ch of text.toUpperCase()) {
+    if (x >= right - step) break;
     const s = CHARACTERS_14[ch];
     if (s) {
       const p = pen(x, y - 4 * u, u, u, out);

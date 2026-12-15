@@ -32,7 +32,7 @@ const waitFor = async (fn, what, ms = 15000) => { const t = Date.now(); for (;;)
 
 await page.goto(url);
 let s = await state();
-ok(s.mode === 'title' && s.overlay && s.button === 'Start', 'title panel shown');
+ok(s.mode === 'panel' && s.overlay && s.button === 'Start', 'options panel shown (review start)');
 ok(await page.locator('details pre').first().evaluate((e) => e.textContent.includes('Juri Munkki')), 'MIT notice present in the page');
 await shot('1-title');
 
@@ -42,7 +42,7 @@ s = await waitFor((x) => x.mode === 'running' && x.phase === 'intro' && x.frame 
 ok(!s.overlay, 'panel hidden while running');
 await shot('2-intro');
 s = await waitFor((x) => x.phase === 'play', 'play');
-ok(s.lives === 2 && s.level === 1 && s.note.includes('original enemy roster'), 'level 1 in play with two spare ships');
+ok(s.lives === 2 && s.level === 1 && /level 1\b/.test(s.note), 'level 1 in play with two spare ships');
 ok(await lit() > 3000, 'field is drawn');
 const capture = s.locked;
 
@@ -134,7 +134,7 @@ await page.selectOption('#mouse-mode', 'directional'); await page.selectOption('
 ok(await page.evaluate(() => { const o = window.__arashi.game.options; return o.absMove === false && o.sensitivity === 7; }), 'mouse mode and sensitivity reach the game');
 await page.selectOption('#mouse-mode', 'left-clockwise'); await page.locator('#reverse-keys').check();
 ok(await page.evaluate(() => { const a = window.__arashi; return a.game.options.absMove === true && a.game.options.rotationType === 1 && a.input.reverseKeys === true; }), 'rotary direction and reversed keys reach the game');
-ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.controls.v1')).mouseMode === 'left-clockwise'), 'control choices are remembered');
+ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v2')).mouseMode === 'left-clockwise'), 'control choices are remembered');
 await page.click('#primary');
 await waitFor((x) => x.mode === 'running' && x.phase === 'play' && x.heroState === 0, 'resume with reversed keys', 20000);
 const beforeReverse = (await state()).rawpos;
@@ -169,13 +169,13 @@ ok(s.phase === 'fly' && s.score >= 600, 'level 1 cleared by play (score ' + s.sc
 await page.waitForTimeout(1400);
 await shot('5-flythrough');
 s = await waitFor((x) => x.level === 2 && x.phase === 'play', 'level 2', 20000);
-ok(s.score >= 700 && /Level 2/.test(s.note), 'level 2 reached with the level bonus');
+ok(s.score >= 700 && /level 2\b/.test(s.note), 'level 2 reached with the level bonus');
 await shot('6-level2');
 
 // Game over and a new game.
 await page.evaluate(() => { const g = window.__arashi.game; g.hero.lives = 0; g.hero.lanestat[g.hero.lane] = 1; });
-s = await waitFor((x) => x.mode === 'over', 'game over', 20000);
-ok(s.overlay && s.heading === 'Game over' && s.button === 'Play again', 'game over panel');
+s = await waitFor((x) => x.mode === 'panel' && x.overlay, 'review game over', 20000);
+ok(s.overlay && s.heading === 'Review game over' && s.button === 'Play again', 'review game over panel: not recorded');
 await shot('7-gameover');
 await page.click('#primary');
 s = await waitFor((x) => x.mode === 'running' && x.phase === 'intro', 'new game');
@@ -188,7 +188,7 @@ ok(await page.evaluate(() => window.__arashi.replay.steps.length > 0 && window._
 await page.goto(url + '&level=5');
 await page.click('#primary');
 s = await waitFor((x) => x.phase === 'play' && x.level === 5, 'level 5 in play', 20000);
-ok(/Level 5/.test(s.note) && /original enemy roster/.test(s.note), 'level 5 has its whole roster');
+ok(/level 5\b/.test(s.note), 'level 5 note');
 ok(await page.evaluate(() => { const g = window.__arashi.game; return g.spikers.slice(0, g.grid.numsegs).every((sp) => sp.top === 104) && g.level.tk[0].count === 2 && g.level.spProb === 62; }), 'spikes laid at depth 104, two Tankers owed, Spikers enabled');
 await page.evaluate(() => {
   const a = window.__arashi, seen = window.__seen = { tankers: 0, spikers: 0, plasma: 0, message: 0, phases: [] };
@@ -237,7 +237,7 @@ for (const [lv, check] of [[11, 'fuseballs'], [17, 'pulsars'], [33, 'fuseTankers
   await page.goto(url + '&level=' + lv);
   await page.click('#primary');
   s = await waitFor((x) => x.phase === 'play' && x.level === lv, 'level ' + lv + ' in play', 30000);
-  ok(/original enemy roster/.test(s.note), 'level ' + lv + ' note');
+  ok(new RegExp('level ' + lv + '\\b').test(s.note), 'level ' + lv + ' note');
   await page.evaluate(() => {
     const a = window.__arashi, seen = window.__seen = { fuseballs: 0, pulsars: 0, blanked: 0, fuseKills: 0, pulsKills: 0, fuseTankers: 0, numbers: 0 };
     a.game.hero.lives = 5;
@@ -273,6 +273,84 @@ for (const [lv, check] of [[11, 'fuseballs'], [17, 'pulsars'], [33, 'fuseTankers
   if (lv === 33) ok(seen.fuseTankers > 0, 'a Fuseball Tanker appears on level 33');
   await page.keyboard.press('KeyP');
 }
+
+// ---- The full Classic flow (no review start): title, level select, game, saved game, game over,
+// name entry, stored tables, a reload, corrupt storage, Practice. ----
+const plain = url.split('?')[0];
+const shell = () => page.evaluate(() => { const a = window.__arashi, s = a.screen; return { kind: a.mode, stage: s && s.mainStage, select: s && s.current ? s.current.levelnumber : null, level: a.game ? a.game.level.lvNumber : null, phase: a.game ? a.game.phase : null, go: s && s.stage, score: a.game ? a.game.hero.score : null }; });
+const waitShell = async (fn, what, ms = 30000) => { const t = Date.now(); for (;;) { const v = await shell(); if (fn(v)) return v; if (Date.now() - t > ms) assert.fail('timed out waiting for ' + what + ': ' + JSON.stringify(v)); await page.waitForTimeout(40); } };
+await page.goto(plain);
+await page.evaluate(() => localStorage.clear());
+await page.goto(plain);
+await page.click('#primary');
+let v = await waitShell((x) => x.kind === 'TitleSequence', 'title loop');
+await waitShell((x) => x.stage === 3, 'logo sweep done', 30000);
+await shot('20-title-logo');
+await page.waitForTimeout(400);
+ok(await page.evaluate(() => /click or press a key/.test(document.getElementById('note').textContent)), 'title note');
+const cb = await page.locator('#screen').boundingBox();
+await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height / 2);
+v = await waitShell((x) => x.kind === 'LevelSelect', 'level select');
+ok(v.select === 1, 'level select opens on the saved-game slot (level 1)');
+await page.keyboard.press('ArrowRight'); await page.waitForTimeout(250);
+await page.keyboard.press('ArrowRight'); await page.waitForTimeout(250);
+v = await shell();
+ok(v.select === 3, 'two presses: level 3');
+await shot('21-level-select');
+await page.keyboard.press('Space');
+v = await waitShell((x) => x.kind === 'running' && x.level === 3, 'game on level 3');
+ok(await page.evaluate(() => window.__arashi.review === null && window.__arashi.game.restart === 0), 'a normal Arcade game');
+await waitShell((x) => x.phase === 'play', 'play');
+await page.keyboard.press('KeyP');
+ok(await page.evaluate(() => !document.getElementById('save-game').hidden && !document.getElementById('save-game').disabled), 'Save game offered while paused in play');
+await page.evaluate(() => { window.__arashi.game.hero.score = 1234; });
+await page.click('#save-game');
+ok(/Game saved \(Arcade\): level 3, score 1234/.test(await page.textContent('#status')), 'game saved');
+await page.evaluate(() => { window.__arashi.game.hero.score = 45000; });
+await page.click('#end-game');
+v = await waitShell((x) => x.kind === 'GameOver', 'game over sequence');
+await waitShell((x) => x.go === 'scroll' || x.go === 'initials', 'score table');
+await shot('22-game-over-table');
+await waitShell((x) => x.go === 'initials', 'name entry', 30000);
+await page.waitForTimeout(800);
+await shot('23-name-entry');
+for (const k of ['a', 'b', 'c']) { await page.keyboard.press('Key' + k.toUpperCase()); await page.waitForTimeout(120); }
+await page.keyboard.press('Enter');
+v = await waitShell((x) => x.kind === 'TitleSequence', 'back to the title');
+ok(await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('arashi-redux.records.v1')); return r.scores.arcade[1].score === 45000 && r.scores.arcade[1].name === 'ABC   ' && r.saved.arcade.lvnum === 3; }), 'table and saved game stored');
+ok(await page.evaluate(() => window.__arashi.screen.texts.some((t) => t.text === 'ABC  ')), 'the top 10 shows the new name');
+await shot('24-top10-after-game');
+ok(await page.evaluate(() => window.__arashi.highestLastLevel === 2), 'Arcade progress: level 2 completed');
+// Reload: the tables and the saved game survive; slot 0 resumes it.
+await page.goto(plain);
+ok(await page.evaluate(() => window.__arashi.records.scores.arcade[1].name === 'ABC   '), 'tables persist across a reload');
+await page.click('#primary');
+await waitShell((x) => x.kind === 'TitleSequence', 'title');
+await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height / 2);
+v = await waitShell((x) => x.kind === 'LevelSelect', 'level select');
+ok(v.select === 3 && await page.evaluate(() => window.__arashi.screen.current.levelbonus) === 1234, 'slot 0 shows the saved game: level 3 with its score');
+await page.keyboard.press('Space');
+v = await waitShell((x) => x.kind === 'running', 'resumed game');
+ok(v.level === 3 && v.score === 1234, 'the saved game resumes with its score');
+await page.keyboard.press('KeyP');
+await page.click('#end-game');
+await waitShell((x) => x.kind === 'GameOver', 'game over');
+// Corrupt storage falls back to the defaults and keeps the text aside.
+await page.evaluate(() => localStorage.setItem('arashi-redux.records.v1', '{broken'));
+await page.goto(plain);
+ok(await page.evaluate(() => window.__arashi.records.scores.arcade[1].name === '------' && localStorage.getItem('arashi-redux.records.v1.corrupt') === '{broken'), 'corrupt records: defaults used, text kept');
+// Practice: its own list (odd levels to 95) and counters.
+await page.selectOption('#game-mode', '1');
+await page.click('#primary');
+await waitShell((x) => x.kind === 'TitleSequence', 'title');
+await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height / 2);
+await waitShell((x) => x.kind === 'LevelSelect', 'level select');
+ok(await page.evaluate(() => { const s = window.__arashi.screen; return s.restart === 1 && s.stable[s.stable.length - 1].levelnumber === 95; }), 'Practice lists odd levels to 95');
+await page.keyboard.press('Space');
+await waitShell((x) => x.phase === 'play', 'practice game');
+await page.waitForTimeout(300);
+ok(await page.evaluate(() => window.__arashi.game.staticScene().counters.length === 2), 'Practice counters shown');
+await shot('25-practice');
 
 const version = browser.version();
 await browser.close();
