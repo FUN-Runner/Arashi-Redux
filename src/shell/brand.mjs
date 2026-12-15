@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Title branding candidates for owner review (M3C). The original title is untouched: the PICT 131
+// Title branding (M3C). The owner chose B ("outline") on 2026-12-15; it is the default with every
+// renderer. The original title, and alternatives A and C, stay selectable. The original title is untouched: the PICT 131
 // lettering, the lightning and the sweep run exactly as before, and the "classic" treatment adds
 // nothing. A candidate adds a small "REDUX" mark under the original logo once the sweep has lit
 // every logo segment, revealed with the logo's own treatment (each stroke sizzles, then turns solid)
@@ -17,10 +18,10 @@ import { DisplayList, Fractals } from './vector.mjs';
 
 export const TITLE_TREATMENTS = ['classic', 'rule', 'outline', 'segment'];
 export const TITLE_TREATMENT_LABELS = {
-  classic: 'Classic title (original, reference)',
-  rule: 'A: rule + small REDUX',
-  outline: 'B: outlined slanted REDUX',
-  segment: 'C: segment-style spaced REDUX',
+  outline: 'Arashi Redux (B, default)',
+  classic: 'Original Arashi title',
+  rule: 'Alternative A: rule + small REDUX',
+  segment: 'Alternative C: segment-style REDUX',
 };
 
 // Strokes on a 6 x 10 grid (y down), one polyline per array.

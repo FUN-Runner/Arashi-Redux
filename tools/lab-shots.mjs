@@ -7,28 +7,31 @@ import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+// Every view names its look, background and title, so it does not depend on the lab's defaults.
 export const EVIDENCE = {
-  // Classic reference, every scene
-  'classic-level-1': 'scene=level-1&look=classic', 'classic-level-8': 'scene=level-8&look=classic',
-  'classic-level-17': 'scene=level-17&look=classic', 'classic-level-40': 'scene=level-40&look=classic',
-  'classic-title-logo': 'scene=title-logo&look=classic&title=classic',
-  // Redux, default effect values, each background
-  'redux-black-level-1': 'scene=level-1', 'redux-black-level-8': 'scene=level-8',
-  'redux-black-level-17': 'scene=level-17', 'redux-black-level-40': 'scene=level-40',
-  'redux-subtle-level-8': 'scene=level-8&bg=subtle', 'redux-dynamic-level-8': 'scene=level-8&bg=dynamic',
-  'redux-dynamic-level-17': 'scene=level-17&bg=dynamic', 'redux-dynamic-level-40': 'scene=level-40&bg=dynamic',
-  'classic-dynamic-level-40': 'scene=level-40&look=classic&bg=dynamic',
+  // The approved defaults (owner, 2026-12-15): Classic renderer, Dynamic background, title B
+  'default-level-1': 'scene=level-1&look=classic&bg=dynamic', 'default-level-8': 'scene=level-8&look=classic&bg=dynamic',
+  'default-level-17': 'scene=level-17&look=classic&bg=dynamic', 'default-level-40': 'scene=level-40&look=classic&bg=dynamic',
+  'default-title-B': 'scene=title-logo&look=classic&bg=dynamic&title=outline',
+  // The Original look preset: exactly the original presentation
+  'original-level-1': 'scene=level-1&look=classic&bg=black&title=classic', 'original-level-8': 'scene=level-8&look=classic&bg=black&title=classic',
+  'original-level-17': 'scene=level-17&look=classic&bg=black&title=classic', 'original-level-40': 'scene=level-40&look=classic&bg=black&title=classic',
+  'original-title': 'scene=title-logo&look=classic&bg=black&title=classic',
+  // Redux with the PMO starting values (glow 40, lines 125, particles 40, trails off), each background
+  'redux-dynamic-level-8': 'scene=level-8&look=redux&bg=dynamic', 'redux-dynamic-level-17': 'scene=level-17&look=redux&bg=dynamic',
+  'redux-dynamic-level-40': 'scene=level-40&look=redux&bg=dynamic', 'redux-subtle-level-8': 'scene=level-8&look=redux&bg=subtle',
+  'redux-black-level-8': 'scene=level-8&look=redux&bg=black', 'redux-title-B': 'scene=title-logo&look=redux&bg=dynamic&title=outline',
   // Effect range
-  'redux-noglow-thin-level-40': 'scene=level-40&glow=0&thick=60&part=0', 'redux-strong-level-40': 'scene=level-40&glow=100&thick=200&part=100',
-  'redux-trails-level-17': 'scene=level-17&trail=50&step=8',
-  // Title candidates, hard lines and enhanced
-  'title-A-classic-lines': 'scene=title-logo&look=classic&title=rule', 'title-A-redux': 'scene=title-logo&title=rule',
-  'title-B-classic-lines': 'scene=title-logo&look=classic&title=outline', 'title-B-redux': 'scene=title-logo&title=outline',
-  'title-C-classic-lines': 'scene=title-logo&look=classic&title=segment', 'title-C-redux': 'scene=title-logo&title=segment',
-  // Reduced flashing comparisons (left as is, right reduced)
-  'flash-superzap': 'scene=superzap&view=flash', 'flash-title-lightning': 'scene=title-lightning&view=flash&look=classic',
-  // Other screens
-  'redux-level-select': 'scene=level-select&bg=subtle', 'redux-game-over': 'scene=game-over&bg=subtle', 'redux-title-demo': 'scene=title-demo&bg=dynamic',
+  'redux-noglow-thin-level-40': 'scene=level-40&look=redux&bg=black&glow=0&thick=60&part=0', 'redux-strong-level-40': 'scene=level-40&look=redux&bg=black&glow=100&thick=200&part=100',
+  'redux-trails-level-17': 'scene=level-17&look=redux&bg=black&trail=50&step=8',
+  // Title alternatives (still selectable)
+  'alt-title-A': 'scene=title-logo&look=classic&bg=dynamic&title=rule', 'alt-title-C': 'scene=title-logo&look=classic&bg=dynamic&title=segment',
+  // Reduced flashing (left as is, right reduced)
+  'flash-superzap-strict': 'scene=superzap&view=flash&flash=strict', 'flash-superzap-gentle': 'scene=superzap&view=flash&flash=on',
+  'flash-lightning-strict': 'scene=title-lightning&view=flash&flash=strict', 'flash-lightning-gentle': 'scene=title-lightning&view=flash&flash=on',
+  'flash-extra-ship-strict': 'scene=extra-ship&view=flash&flash=strict',
+  // Other screens, default look
+  'default-level-select': 'scene=level-select&look=classic&bg=dynamic', 'default-game-over': 'scene=game-over&look=classic&bg=dynamic', 'default-title-demo': 'scene=title-demo&look=classic&bg=dynamic',
 };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

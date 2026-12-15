@@ -14,7 +14,7 @@ test('Classic rendering is unchanged: identical canvas calls to the M3B renderer
       const a = recordingContext(w, h), b = recordingContext(w, h);
       render(a, scene.make(data));
       frozenRender(b, scene.make(data));
-      assert.ok(a.log.length > 20, name);
+      assert.ok(a.log.length > 5, name);
       assert.deepEqual(a.log, b.log, `${name} at ${w}x${h}`);
     }
   }

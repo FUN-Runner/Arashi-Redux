@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — visual lab (M3C review)</title>
+<title>Arashi Redux — visual lab (M3C)</title>
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -44,7 +44,7 @@ pre{white-space:pre-wrap;font-size:.75rem;max-height:14rem;overflow:auto;border:
     <label>Lines <input id="thick" type="range" min="50" max="300" step="10"></label>
     <label>Particles <input id="part" type="range" min="0" max="100" step="5"></label>
     <label>Trails <input id="trail" type="range" min="0" max="60" step="5"></label>
-    <label>Reduce flashing <select id="flash"><option value="off">Off</option><option value="on">On</option></select></label>
+    <label>Reduce flashing <select id="flash"><option value="off">Off (original)</option><option value="on">Gentle</option><option value="strict">No full-screen flashes</option></select></label>
     <label>Motion <select id="motion"><option value="normal">Normal</option><option value="reduce">Reduced (as the system setting)</option></select></label>
     <label>Title <select id="title"></select></label>
   </div>
@@ -54,7 +54,7 @@ pre{white-space:pre-wrap;font-size:.75rem;max-height:14rem;overflow:auto;border:
 <main><div id="stage"></div></main>
 <details>
   <summary>About this lab and licences</summary>
-  <p>Every picture is drawn by the game's own renderers from real game, title and menu screens: seeded scenes run with the real rules and a scripted pilot, stopped at a fixed step. The title candidates add a "REDUX" mark under the original Arashi logo (PICT 131), which is drawn unchanged. Nothing is final: the looks, defaults and title are for the owner's review.</p>
+  <p>Every picture is drawn by the game's own renderers from real game, title and menu screens: seeded scenes run with the real rules and a scripted pilot, stopped at a fixed step. The Arashi Redux title (B, the default since the owner's choice of 2026-12-15) and alternatives A and C add a "REDUX" mark under the original Arashi logo (PICT 131), which is drawn unchanged. The original title stays selectable.</p>
   <p>Field shapes, colours, logos, texts and rules come from the original Arashi archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), MIT licence. Segment lettering adapted from <a href="https://github.com/stephank/arashi-js/tree/cb8c908591e8c73cd23508d177c9803325b7d12b">ArashiJS</a>, GPL v2. Arashi Redux is GPL version 2 only (<a href="https://github.com/FUN-Runner/Arashi-Redux">FUN-Runner/Arashi-Redux</a>).</p>
   <details><summary>Original Arashi licence (MIT)</summary><pre>The MIT License (MIT)
 
@@ -4069,6 +4069,10 @@ const SCENES = {
   superzap: { label: 'Superzapper flash (level 8)', make: (d) => playGame(d, 8, 108, 116, { zapAt: 120 }), lead: { steps: 5 } },
   'title-lightning': { label: 'Title: lightning flash', make: (d) => title(d, (t) => t.specialEvent === 1), lead: { until: (t) => t.colors[9][2] > 40000 } },
   'title-logo': { label: 'Title: logo (all segments lit)', make: (d) => title(d, (t) => t.logo && t.logo.segs.every((s) => s.state === 2)), lead: { steps: 18 } },
+  // An extra ship: the game's own colour run, set off for the lab by lowering the next extra-ship
+  // score just below the current score and adding 10 points (lab state only; no rule changes).
+  'extra-ship': { label: 'Extra ship colour flash (level 1)', make: (d) => { const g = playGame(d, 1, 101, 140); g.hero.flags |= 0x0010; g.hero.freeLives = g.hero.score - 1; g.increaseScore(10); return g; }, lead: { steps: 4 } },
+  'title-start': { label: 'Title loop from the start', make: (d) => new TitleSequence(d, { rngSeed: 7 }) },
   'title-demo': { label: 'Title: demo game', make: (d) => { const t = title(d, (x) => !!x.demo); for (let i = 0; i < 260; i++) t.step(); return t; } },
   'level-select': { label: 'Level select', make: (d) => { const s = new LevelSelect(d, { saved: d.savedGames.arcade, memory: { thelevel: 2 } }); for (let i = 0; i < 4; i++) s.step({}); return s; } },
   'game-over': { label: 'Game over: name entry', make: (d) => { const g = new GameOver(d, { score: 25000, table: d.scoreTables.arcade.map((e) => ({ ...e })), rngSeed: 2 }); for (let i = 0; i < 2000 && g.stage !== 'initials'; i++) g.step({}); for (let i = 0; i < 30; i++) g.step({}); return g; } },
@@ -4458,43 +4462,59 @@ class ReduxRenderer {
 // Reduced flashing. Every flash in the game is a palette change: the title lightning lights the
 // background (entry 9), the superzapper turns the field white for one step, an extra ship runs the
 // field through six colour tables. With reduced flashing the renderer, not the game, changes what
-// it shows: each colour may move only part of the way to its new value per step, and the background
-// never gets brighter than a quarter. The game's own palette is never touched.
+// it shows, for the two large areas only: the field (palette entry 8) may move only part of the way to
+// its new colour per step, and the background (entry 9) is capped. The colours of enemies, shots,
+// spikes, the ship and explosions (entries 0 to 7) are never changed, so no hazard is ever dimmed or
+// delayed, and no line, spot or pixel is ever left out. The game's own palette is never touched.
+//   gentle   18 % of full scale per channel per step; background at most a quarter bright
+//   strict   "no full-screen flashes": 6 % per step; the background is never lit at all
+// Neither is a guarantee of photosensitivity safety (docs/M3C_VISUALS.md).
 
-const MAX_STEP = 0.18 * 65535;                 // at most 18 % of full scale per channel per step
-const BACKGROUND_CAP = 0.25 * 65535;
+const FLASH_MODES = {
+  gentle: { step: 0.18 * 65535, background: 0.25 * 65535 },
+  strict: { step: 0.06 * 65535, background: 0 },
+};
 
 class FlashLimiter {
-  constructor() { this.shown = null; this.owner = null; }
+  constructor(mode = 'gentle') { this.shown = null; this.owner = null; this.setMode(mode); }
+
+  setMode(mode) {
+    const m = FLASH_MODES[mode] || FLASH_MODES.gentle;
+    if (m !== this.limits) { this.limits = m; this.mode = FLASH_MODES[mode] ? mode : 'gentle'; }
+  }
 
   // palette: the screen's colours this step. advanced: a new step was taken (a redraw while paused
   // does not move the colours on). Returns the palette to draw with.
   apply(palette, owner, advanced = true) {
+    const MAX_STEP = this.limits.step, BACKGROUND_CAP = this.limits.background;
     const target = palette.map((c, i) => {
       if (i !== 9) return c.slice();
       const m = Math.max(c[0], c[1], c[2]);
-      return m > BACKGROUND_CAP ? c.map((v) => Math.round((v * BACKGROUND_CAP) / m)) : c.slice();
+      return m > BACKGROUND_CAP ? c.map((v) => (BACKGROUND_CAP ? Math.round((v * BACKGROUND_CAP) / m) : 0)) : c.slice();
     });
     if (!this.shown || owner !== this.owner || this.shown.length !== target.length) {
       // A new screen starts from its own colours, except that a bright background starts dark.
       this.owner = owner;
       this.shown = target.map((c, i) => (i === 9 ? [0, 0, 0] : c));
       if (!advanced) return this.shown.map((c) => c.slice());
+    } else if (!advanced) {
+      this.shown = this.shown.map((c, i) => (i < 8 ? target[i] : c));   // hazard colours always current
     }
     if (advanced) {
-      this.shown = this.shown.map((c, i) => c.map((v, k) => {
+      this.shown = this.shown.map((c, i) => (i < 8 ? target[i] : c.map((v, k) => {
         const d = target[i][k] - v;
         return Math.abs(d) <= MAX_STEP ? target[i][k] : Math.round(v + Math.sign(d) * MAX_STEP);
-      }));
+      })));
     }
     return this.shown.map((c) => c.slice());
   }
 }
 
-// The brightest change between consecutive drawn palettes, 0..1 (for tests and the lab).
-function largestJump(a, b) {
+// The largest change of the large-area colours (field 8, background 9) between consecutive drawn
+// palettes, 0..1 (for tests and the lab).
+function largestJump(a, b, entries = [8, 9]) {
   let m = 0;
-  for (let i = 0; i < Math.min(a.length, b.length); i++) for (let k = 0; k < 3; k++) m = Math.max(m, Math.abs(a[i][k] - b[i][k]) / 65535);
+  for (const i of entries) if (a[i] && b[i]) for (let k = 0; k < 3; k++) m = Math.max(m, Math.abs(a[i][k] - b[i][k]) / 65535);
   return m;
 }
 
@@ -4583,7 +4603,9 @@ function backgroundPainter(kind, { reduceMotion = false, palette = null } = {}) 
 
 
 const LOOKS = ['classic', 'redux'];
-const REDUCE_FLASHING = ['auto', 'on', 'off'];
+// auto: no full-screen flashes when the system asks for reduced motion, else as the original.
+// on: gentle. strict: no full-screen flashes. off: as the original.
+const REDUCE_FLASHING = ['auto', 'off', 'on', 'strict'];
 
 class Display {
   // createCanvas: offscreen canvases for Redux trails; prefersReducedMotion: the system setting.
@@ -4597,18 +4619,33 @@ class Display {
   configure(s) {
     this.s = {
       look: LOOKS.includes(s.look) ? s.look : 'classic', background: BACKGROUNDS.includes(s.background) ? s.background : 'black',
-      glow: s.glow ?? 50, thickness: s.thickness ?? 150, particles: s.particles ?? 40, trails: s.trails ?? 0,
+      glow: s.glow ?? 40, thickness: s.thickness ?? 125, particles: s.particles ?? 40, trails: s.trails ?? 0,
       reduceFlashing: REDUCE_FLASHING.includes(s.reduceFlashing) ? s.reduceFlashing : 'auto',
     };
   }
 
-  get reducingFlashes() { return this.s.reduceFlashing === 'on' || (this.s.reduceFlashing === 'auto' && this.prefersReducedMotion); }
+  // The flash mode in force: 'off', 'gentle' or 'strict'.
+  get flashMode() {
+    const r = this.s.reduceFlashing;
+    if (r === 'on') return 'gentle';
+    if (r === 'strict' || (r === 'auto' && this.prefersReducedMotion)) return 'strict';
+    return 'off';
+  }
+
+  get reducingFlashes() { return this.flashMode !== 'off'; }
+
+  // A step that is not drawn (the lab's lead-in): reduced flashing still sees it, as in play.
+  observe(screen) {
+    if (!this.reducingFlashes) return null;
+    this.flash.setMode(this.flashMode);
+    return this.flash.apply(screenPalette(screen), screen, true);
+  }
 
   // overlay: extra lines (title branding); advanced: a step was taken since the last draw.
   draw(ctx, screen, { overlay = null, advanced = true } = {}) {
     const s = this.s, reduceMotion = this.prefersReducedMotion;
     let palette = screenPalette(screen);
-    if (this.reducingFlashes) palette = this.flash.apply(palette, screen, advanced);
+    if (this.reducingFlashes) { this.flash.setMode(this.flashMode); palette = this.flash.apply(palette, screen, advanced); }
     else this.flash.shown = null;
     const background = backgroundPainter(s.background, { reduceMotion, palette });
     if (s.look === 'classic') {
@@ -4628,7 +4665,8 @@ class Display {
 
 // ---- src/shell/brand.mjs ----
 // SPDX-License-Identifier: GPL-2.0-only
-// Title branding candidates for owner review (M3C). The original title is untouched: the PICT 131
+// Title branding (M3C). The owner chose B ("outline") on 2026-12-15; it is the default with every
+// renderer. The original title, and alternatives A and C, stay selectable. The original title is untouched: the PICT 131
 // lettering, the lightning and the sweep run exactly as before, and the "classic" treatment adds
 // nothing. A candidate adds a small "REDUX" mark under the original logo once the sweep has lit
 // every logo segment, revealed with the logo's own treatment (each stroke sizzles, then turns solid)
@@ -4646,10 +4684,10 @@ class Display {
 
 const TITLE_TREATMENTS = ['classic', 'rule', 'outline', 'segment'];
 const TITLE_TREATMENT_LABELS = {
-  classic: 'Classic title (original, reference)',
-  rule: 'A: rule + small REDUX',
-  outline: 'B: outlined slanted REDUX',
-  segment: 'C: segment-style spaced REDUX',
+  outline: 'Arashi Redux (B, default)',
+  classic: 'Original Arashi title',
+  rule: 'Alternative A: rule + small REDUX',
+  segment: 'Alternative C: segment-style REDUX',
 };
 
 // Strokes on a 6 x 10 grid (y down), one polyline per array.
@@ -4770,8 +4808,11 @@ class TitleBrand {
 
 
 
-const DEFAULTS = { scene: 'level-8', look: 'redux', bg: 'black', glow: 50, thick: 150, part: 40, trail: 0, flash: 'off', motion: 'normal', title: 'rule', view: 'single', size: 1280, step: 0 };
-const VIEWS = { single: 'Single view', looks: 'Classic | these settings', flash: 'Flashing as is | reduced' };
+// The approved defaults (owner, 2026-12-15): Classic renderer, Dynamic background, title B; Redux values
+// glow 40, lines 125, particles 40, trails off.
+const DEFAULTS = { scene: 'level-8', look: 'classic', bg: 'dynamic', glow: 40, thick: 125, part: 40, trail: 0, flash: 'off', motion: 'normal', title: 'outline', view: 'single', size: 1280, step: 0 };
+const FLASH_LABELS = { off: 'Flashing as is', on: 'Gentle flashing', strict: 'No full-screen flashes' };
+const VIEWS = { single: 'Single view', looks: 'Original look | these settings', flash: 'Flashing as is | reduced' };
 
 function labSettings(search) {
   const p = new URLSearchParams(search), s = { ...DEFAULTS };
@@ -4779,21 +4820,22 @@ function labSettings(search) {
   if (!SCENES[s.scene]) s.scene = DEFAULTS.scene;
   if (!VIEWS[s.view]) s.view = 'single';
   if (![640, 1280, 1920].includes(s.size)) s.size = 1280;
-  if (!TITLE_TREATMENTS.includes(s.title)) s.title = 'classic';
+  if (!TITLE_TREATMENTS.includes(s.title)) s.title = 'outline';
+  if (!FLASH_LABELS[s.flash]) s.flash = 'off';
   return s;
 }
 
 // The display settings for one panel of a view.
 function panelSettings(s, view, side) {
-  const own = { look: s.look, background: s.bg, glow: s.glow, thickness: s.thick, particles: s.part, trails: s.trail, reduceFlashing: s.flash === 'on' ? 'on' : 'off' };
-  if (view === 'looks' && side === 0) return { look: 'classic', background: 'black', reduceFlashing: 'off', glow: 0, thickness: 100, particles: 0, trails: 0, label: 'Classic (original)', title: 'classic' };
-  if (view === 'flash') return { ...own, reduceFlashing: side ? 'on' : 'off', label: side ? 'Reduced flashing' : 'Flashing as is', title: s.title };
+  const own = { look: s.look, background: s.bg, glow: s.glow, thickness: s.thick, particles: s.part, trails: s.trail, reduceFlashing: s.flash };
+  if (view === 'looks' && side === 0) return { look: 'classic', background: 'black', reduceFlashing: 'off', glow: 0, thickness: 100, particles: 0, trails: 0, label: 'Original look (Classic, black, original title)', title: 'classic' };
+  if (view === 'flash') { const mode = side ? (s.flash === 'off' ? 'strict' : s.flash) : 'off'; return { ...own, reduceFlashing: mode, label: FLASH_LABELS[mode], title: s.title }; }
   return { ...own, label: view === 'looks' ? 'These settings' : '', title: s.title };
 }
 
 // ctx: the panel's canvas, drawn on at every lead-in step as in play (trails build up); without one
 // only reduced flashing watches the steps.
-function makePanel(data, s, view, side, createCanvas, ctx = null) {
+function makePanel(data, s, view, side, createCanvas, ctx = null, { lead: useLead = true } = {}) {
   const settings = panelSettings(s, view, side);
   const scene = SCENES[s.scene].make(data);
   const display = new Display({ createCanvas, prefersReducedMotion: s.motion === 'reduce' });
@@ -4802,7 +4844,7 @@ function makePanel(data, s, view, side, createCanvas, ctx = null) {
   const panel = { scene, display, brand, settings, steps: 0, jump: 0, lastPalette: null };
   // The scene's lead-in, then any extra steps from the address. Reduced flashing and the title
   // branding watch every step, as they would in play.
-  const lead = SCENES[s.scene].lead || {};
+  const lead = (useLead && SCENES[s.scene].lead) || {};
   const watch = () => (ctx ? drawPanel(ctx, panel, true) : prime(panel));
   for (let i = 0; i < 2000 && (lead.until ? !lead.until(scene) : i < (lead.steps || 0)); i++) { advance(panel); watch(); }
   for (let i = 0; i < s.step; i++) { advance(panel); watch(); }
@@ -4816,7 +4858,7 @@ function advance(panel) {
 }
 
 function prime(panel) {
-  if (panel.display.reducingFlashes) panel.display.flash.apply(screenPalette(panel.scene), panel.scene, true);
+  panel.display.observe(panel.scene);
   const shown = panel.display.reducingFlashes ? panel.display.flash.shown : screenPalette(panel.scene);
   if (panel.lastPalette && shown) panel.jump = Math.max(panel.jump, largestJump(panel.lastPalette, shown));
   panel.lastPalette = shown && shown.map((c) => c.slice());
@@ -4827,6 +4869,32 @@ function drawPanel(ctx, panel, advanced) {
   const shown = panel.display.reducingFlashes ? panel.display.flash.shown : screenPalette(panel.scene);
   if (panel.lastPalette && shown) panel.jump = Math.max(panel.jump, largestJump(panel.lastPalette, shown));
   panel.lastPalette = shown && shown.map((c) => c.slice());
+}
+
+// Temporal luminance of a scene as drawn, for the flash report (tools/flash-report.mjs): draws every
+// step on a small canvas and returns, per step, the mean relative luminance (sRGB, 0..1) and the
+// share of the picture whose luminance changed by 0.1 or more since the previous step.
+function measureScene(data, query, steps, createCanvas) {
+  const s = labSettings(query), canvas = createCanvas(320, 240), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const panel = makePanel(data, { ...s, step: 0 }, 'single', 0, createCanvas, null, { lead: false });
+  const lin = new Float32Array(256);
+  for (let i = 0; i < 256; i++) { const c = i / 255; lin[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  let previous = null;
+  const out = [];
+  for (let i = 0; i < steps; i++) {
+    advance(panel);
+    drawPanel(ctx, panel, true);
+    const d = ctx.getImageData(0, 0, 320, 240).data, lum = new Float32Array(320 * 240);
+    let sum = 0, changed = 0;
+    for (let p = 0, q = 0; p < d.length; p += 4, q++) {
+      lum[q] = 0.2126 * lin[d[p]] + 0.7152 * lin[d[p + 1]] + 0.0722 * lin[d[p + 2]];
+      sum += lum[q];
+      if (previous && Math.abs(lum[q] - previous[q]) >= 0.1) changed++;
+    }
+    out.push({ mean: sum / lum.length, changed: previous ? changed / lum.length : 0 });
+    previous = lum;
+  }
+  return out;
 }
 
 function startLab(data, win = window) {
@@ -4878,7 +4946,7 @@ function startLab(data, win = window) {
     const p = panels[0], g = p.scene;
     const where = g.level ? `level ${g.level.lvNumber}, phase ${g.phase}, game step ${g.frameCounter}` : g.constructor.name;
     info.textContent = `${SCENES[s.scene].label} · ${where} · ${p.steps} steps since the scene's start` +
-      (panels.length > 1 ? ` · largest colour jump per step: ${panels.map((x) => Math.round(x.jump * 100) + '%').join(' vs ')}` : '');
+      (panels.length > 1 ? ` · largest field/background change per step: ${panels.map((x) => Math.round(x.jump * 100) + '%').join(' vs ')}` : '');
     link.value = win.location.origin === 'null' || win.location.protocol === 'file:' ? address() : win.location.origin + address();
     for (const id of ['glow', 'thick', 'part', 'trail']) $(id).disabled = s.look !== 'redux';
   }
@@ -4913,7 +4981,7 @@ function startLab(data, win = window) {
 
   toForm();
   build();
-  win.__lab = { get settings() { return s; }, get panels() { return panels; }, step, ready: true };
+  win.__lab = { get settings() { return s; }, get panels() { return panels; }, step, measure: (query, steps) => measureScene(data, query, steps, createCanvas), ready: true };
 }
 
 startLab(ARASHI_DATA, window);

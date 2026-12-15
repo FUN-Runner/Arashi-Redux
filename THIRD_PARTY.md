@@ -41,6 +41,6 @@
 - Tempest2021 — https://github.com/dabalroman/tempest2021 — reference only; code license not found. No files imported.
 
 ## M3C (display)
-- No new imports. The Redux renderer, backgrounds, reduced flashing, the visual lab and the title candidates are new code for this project (GPL-2.0-only). They draw the same original display lists, logos and lettering already listed above. The candidates' "REDUX" capitals are drawn on a 6 × 10 grid for this project; they are not taken from any font. The original PICT 131 logo is drawn unchanged. No Atari names, logos or artwork are used.
+- No new imports. The Redux renderer, backgrounds, reduced flashing, the visual lab and the title candidates are new code for this project (GPL-2.0-only). They draw the same original display lists, logos and lettering already listed above. The "REDUX" capitals of the title mark (B, the default since the owner's choice of 2026-12-15, and alternatives A and C) are drawn on a 6 × 10 grid for this project; they are not taken from any font. The original PICT 131 logo is drawn unchanged. No Atari names, logos or artwork are used.
 
 Update this register on each import. See docs/LICENSING.md.

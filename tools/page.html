@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — Classic (M3C review build)</title>
+<title>Arashi Redux — Classic (M3C build)</title>
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -56,6 +56,7 @@ a{color:#8bd5ff}
         <dt>Title / level select</dt><dd>Click or any key: on. Q or Return: back. Level select also scrolls with the mouse, wheel or arrow keys.</dd>
         <dt>High score</dt><dd>Type up to five letters, or turn the letter ring with the mouse or wheel and click; Return finishes.</dd>
         <dt>Volume</dt><dd>- and + (as in the original), or the sound settings below.</dd>
+        <dt>Display</dt><dd>Look: Classic is the original renderer; Redux adds glow, line weight, particles and optional trails. The background and the title are separate choices. "Original look" gives the exact 1.1.1 presentation (Classic, black, original title). Reduce flashing never hides anything; it only changes how fast colours may change. It is not a guarantee for photosensitive players.</dd>
       </dl>
       <fieldset id="shell-options" class="row">
         <label>Game <select id="game-mode">
@@ -81,28 +82,31 @@ a{color:#8bd5ff}
       <fieldset id="display-options" class="row">
         <label>Look <select id="look">
           <option value="classic">Classic: hard vectors (original)</option>
-          <option value="redux">Redux: enhanced vectors (for review)</option>
+          <option value="redux">Redux: enhanced vectors</option>
         </select></label>
         <label>Background <select id="background">
-          <option value="black">Black (original)</option>
+          <option value="dynamic">Dynamic: level colour and rim echoes (default)</option>
           <option value="subtle">Subtle</option>
-          <option value="dynamic">Dynamic: level colour and rim echoes</option>
+          <option value="black">Black (original)</option>
         </select></label>
-        <label>Glow <input id="glow" type="range" min="0" max="100" step="5" value="50"></label>
-        <label>Lines <input id="thickness" type="range" min="50" max="300" step="10" value="150"></label>
+        <label>Glow <input id="glow" type="range" min="0" max="100" step="5" value="40"></label>
+        <label>Lines <input id="thickness" type="range" min="50" max="300" step="5" value="125"></label>
         <label>Particles <input id="particles" type="range" min="0" max="100" step="5" value="40"></label>
         <label>Trails <input id="trails" type="range" min="0" max="60" step="5" value="0"></label>
         <label>Reduce flashing <select id="reduce-flashing">
-          <option value="auto">Auto (follows the system's reduced motion)</option>
-          <option value="on">On</option>
-          <option value="off">Off</option>
+          <option value="auto">Auto: no full-screen flashes when the system asks for reduced motion</option>
+          <option value="strict">No full-screen flashes</option>
+          <option value="on">Gentle: flashes fade in and out</option>
+          <option value="off">Off: flashes as in the original</option>
         </select></label>
         <label>Title <select id="title-treatment">
-          <option value="classic">Classic title (original)</option>
-          <option value="rule">Candidate A: rule + small REDUX</option>
-          <option value="outline">Candidate B: outlined slanted REDUX</option>
-          <option value="segment">Candidate C: segment-style spaced REDUX</option>
+          <option value="outline">Arashi Redux (default)</option>
+          <option value="classic">Original Arashi title</option>
+          <option value="rule">Alternative A: rule + small REDUX</option>
+          <option value="segment">Alternative C: segment-style REDUX</option>
         </select></label>
+        <button id="preset-original" type="button">Original look</button>
+        <button id="preset-default" type="button">Default look</button>
       </fieldset>
       <fieldset id="sound-options" class="row">
         <label>Master <input id="master-volume" type="range" min="0" max="100" step="1" value="70"></label>
@@ -133,7 +137,7 @@ a{color:#8bd5ff}
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span>M3C review build · not the finished game · Redux look and title candidates for review</span></footer>
+<footer><span id="note"></span><span>M3C build · not the finished game</span></footer>
 <script>
 __SCRIPT__
 </script>
