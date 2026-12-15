@@ -4,10 +4,10 @@
 // defaults are used instead.
 import { checkRecords, checkSettings } from '../shell/records.mjs';
 
-export const SETTINGS_KEY = 'arashi-redux.settings.v4';
+export const SETTINGS_KEY = 'arashi-redux.settings.v5';
 // Older keys, newest first. They are read once when there is no current record and left in place,
 // so an older build on the same site (the preview) still finds its own settings.
-export const PREVIOUS_SETTINGS_KEYS = ['arashi-redux.settings.v3', 'arashi-redux.settings.v2'];
+export const PREVIOUS_SETTINGS_KEYS = ['arashi-redux.settings.v4', 'arashi-redux.settings.v3', 'arashi-redux.settings.v2'];
 export const LEGACY_SETTINGS_KEY = 'arashi-redux.controls.v1';
 export const RECORDS_KEY = 'arashi-redux.records.v1';
 

@@ -11,7 +11,9 @@ import { backgroundPainter, BACKGROUNDS } from './backgrounds.mjs';
 import { screenPalette } from './scene.mjs';
 
 export const LOOKS = ['classic', 'redux'];
-export const REDUCE_FLASHING = ['auto', 'on', 'off'];
+// auto: no full-screen flashes when the system asks for reduced motion, else as the original.
+// on: gentle. strict: no full-screen flashes. off: as the original.
+export const REDUCE_FLASHING = ['auto', 'off', 'on', 'strict'];
 
 export class Display {
   // createCanvas: offscreen canvases for Redux trails; prefersReducedMotion: the system setting.
@@ -25,18 +27,33 @@ export class Display {
   configure(s) {
     this.s = {
       look: LOOKS.includes(s.look) ? s.look : 'classic', background: BACKGROUNDS.includes(s.background) ? s.background : 'black',
-      glow: s.glow ?? 50, thickness: s.thickness ?? 150, particles: s.particles ?? 40, trails: s.trails ?? 0,
+      glow: s.glow ?? 40, thickness: s.thickness ?? 125, particles: s.particles ?? 40, trails: s.trails ?? 0,
       reduceFlashing: REDUCE_FLASHING.includes(s.reduceFlashing) ? s.reduceFlashing : 'auto',
     };
   }
 
-  get reducingFlashes() { return this.s.reduceFlashing === 'on' || (this.s.reduceFlashing === 'auto' && this.prefersReducedMotion); }
+  // The flash mode in force: 'off', 'gentle' or 'strict'.
+  get flashMode() {
+    const r = this.s.reduceFlashing;
+    if (r === 'on') return 'gentle';
+    if (r === 'strict' || (r === 'auto' && this.prefersReducedMotion)) return 'strict';
+    return 'off';
+  }
+
+  get reducingFlashes() { return this.flashMode !== 'off'; }
+
+  // A step that is not drawn (the lab's lead-in): reduced flashing still sees it, as in play.
+  observe(screen) {
+    if (!this.reducingFlashes) return null;
+    this.flash.setMode(this.flashMode);
+    return this.flash.apply(screenPalette(screen), screen, true);
+  }
 
   // overlay: extra lines (title branding); advanced: a step was taken since the last draw.
   draw(ctx, screen, { overlay = null, advanced = true } = {}) {
     const s = this.s, reduceMotion = this.prefersReducedMotion;
     let palette = screenPalette(screen);
-    if (this.reducingFlashes) palette = this.flash.apply(palette, screen, advanced);
+    if (this.reducingFlashes) { this.flash.setMode(this.flashMode); palette = this.flash.apply(palette, screen, advanced); }
     else this.flash.shown = null;
     const background = backgroundPainter(s.background, { reduceMotion, palette });
     if (s.look === 'classic') {

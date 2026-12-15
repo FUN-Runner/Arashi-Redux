@@ -12,6 +12,7 @@ import { LevelSelect } from '../shell/levelselect.mjs';
 import { GameOver } from '../shell/gameover.mjs';
 import { Display } from '../render/display.mjs';
 import { TitleBrand } from '../shell/brand.mjs';
+import { visualDefaults, ORIGINAL_PRESET, VISUAL_KEYS } from '../shell/records.mjs';
 import { InputState, packInput, MOUSE_MODES } from './input.mjs';
 import { Storage, MemoryStore } from './storage.mjs';
 import { AudioEngine } from '../audio/engine.mjs';
@@ -119,8 +120,10 @@ export function startApp(data, win = window, soundPack = null) {
   const inGame = () => screen instanceof Game || screen instanceof GameOver;
 
   // ---- display (M3C): look, background, effects, reduced flashing, title branding --------------------
+  // A display setting the player changes is remembered as chosen (settings.explicit); the others keep
+  // following the defaults.
   function readDisplay() {
-    const lookBefore = settings.look;
+    const lookBefore = settings.look, before = Object.fromEntries(VISUAL_KEYS.map((k) => [k, settings[k]]));
     const int = (el, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(el.value)) || lo));
     settings.look = lookSelect.value === 'redux' ? 'redux' : 'classic';
     settings.background = ['subtle', 'dynamic'].includes(backgroundSelect.value) ? backgroundSelect.value : 'black';
@@ -128,12 +131,23 @@ export function startApp(data, win = window, soundPack = null) {
     settings.thickness = int(thicknessRange, 50, 300);
     settings.particles = int(particlesRange, 0, 100);
     settings.trails = int(trailsRange, 0, 60);
-    settings.reduceFlashing = ['on', 'off'].includes(reduceFlashSelect.value) ? reduceFlashSelect.value : 'auto';
+    settings.reduceFlashing = ['on', 'off', 'strict'].includes(reduceFlashSelect.value) ? reduceFlashSelect.value : 'auto';
     settings.titleTreatment = ['rule', 'outline', 'segment'].includes(titleSelect.value) ? titleSelect.value : 'classic';
+    for (const k of VISUAL_KEYS) if (settings[k] !== before[k] && !settings.explicit.includes(k)) settings.explicit.push(k);
     display.configure(settings);
     if (brand.kind !== settings.titleTreatment) brand = new TitleBrand(settings.titleTreatment);
     for (const el of [glowRange, thicknessRange, particlesRange, trailsRange]) el.disabled = settings.look !== 'redux';
     if (lookBefore !== settings.look) resize();
+  }
+
+  // Presets: the exact original presentation (chosen, so later default changes leave it alone), or
+  // back to the current defaults for every display setting.
+  function applyPreset(values, chosen) {
+    Object.assign(settings, values);
+    settings.explicit = chosen;
+    settingsToForm();
+    readOptions();
+    draw();
   }
 
   // ---- sound ----------------------------------------------------------------------------------
@@ -362,6 +376,8 @@ export function startApp(data, win = window, soundPack = null) {
     o.value = o.textContent = id;
     soundCheck.appendChild(o);
   }
+  $('preset-original').addEventListener('click', () => applyPreset(ORIGINAL_PRESET, [...new Set([...settings.explicit, ...Object.keys(ORIGINAL_PRESET)])]));
+  $('preset-default').addEventListener('click', () => applyPreset(visualDefaults(), []));
   soundPlay.addEventListener('click', () => { audio.preview(soundCheck.value); showAudioState(); });
 
   canvas.addEventListener('mousedown', (e) => {

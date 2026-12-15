@@ -41,6 +41,10 @@ export const SCENES = {
   superzap: { label: 'Superzapper flash (level 8)', make: (d) => playGame(d, 8, 108, 116, { zapAt: 120 }), lead: { steps: 5 } },
   'title-lightning': { label: 'Title: lightning flash', make: (d) => title(d, (t) => t.specialEvent === 1), lead: { until: (t) => t.colors[9][2] > 40000 } },
   'title-logo': { label: 'Title: logo (all segments lit)', make: (d) => title(d, (t) => t.logo && t.logo.segs.every((s) => s.state === 2)), lead: { steps: 18 } },
+  // An extra ship: the game's own colour run, set off for the lab by lowering the next extra-ship
+  // score just below the current score and adding 10 points (lab state only; no rule changes).
+  'extra-ship': { label: 'Extra ship colour flash (level 1)', make: (d) => { const g = playGame(d, 1, 101, 140); g.hero.flags |= 0x0010; g.hero.freeLives = g.hero.score - 1; g.increaseScore(10); return g; }, lead: { steps: 4 } },
+  'title-start': { label: 'Title loop from the start', make: (d) => new TitleSequence(d, { rngSeed: 7 }) },
   'title-demo': { label: 'Title: demo game', make: (d) => { const t = title(d, (x) => !!x.demo); for (let i = 0; i < 260; i++) t.step(); return t; } },
   'level-select': { label: 'Level select', make: (d) => { const s = new LevelSelect(d, { saved: d.savedGames.arcade, memory: { thelevel: 2 } }); for (let i = 0; i < 4; i++) s.step({}); return s; } },
   'game-over': { label: 'Game over: name entry', make: (d) => { const g = new GameOver(d, { score: 25000, table: d.scoreTables.arcade.map((e) => ({ ...e })), rngSeed: 2 }); for (let i = 0; i < 2000 && g.stage !== 'initials'; i++) g.step({}); for (let i = 0; i < 30; i++) g.step({}); return g; } },
