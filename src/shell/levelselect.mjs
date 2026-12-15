@@ -7,6 +7,7 @@
 import { ANGLES, SINS, COSINS, FRAME } from '../core/grid.mjs';
 import { createLevelScript, loadForSelect } from '../core/level.mjs';
 import { BG1, BG2, DisplayList, byteColor } from './vector.mjs';
+import { parseCall } from '../audio/sounds.mjs';
 
 const MAXSELECTABLES = 96;
 const SAVEDGAMECOLOR = 7;
@@ -75,6 +76,7 @@ export class LevelSelect {
     this.dlist = new DisplayList();
     this.frameCounter = frameCounter;
     this.events = [];
+    this.sounds = [];
     this.render();
   }
 
@@ -89,10 +91,12 @@ export class LevelSelect {
   // 'cancel' to go back, else null.
   step(input = {}) {
     this.events = [];
+    this.sounds = [];
     const reallevel = this.thelevel + (this.theoffset > this.box / 2 ? 1 : 0);
     if (input.cancel) return 'cancel';
     if (input.choose) {
       this.events.push('PhazerIn');
+      this.sounds.push(parseCall('PhazerIn', 'A0'), parseCall('PhazerIn', 'B0'));
       const e = this.stable[reallevel];
       return { level: e.levelnumber, saved: !!e.saved };
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Browser shell: page wiring, the screen sequence, the fixed-step loop, pause rules, mouse capture
-// and storage. Game rules live in src/core, the screens around the game in src/shell.
+// storage and sound. Game rules live in src/core, the screens around the game in src/shell, sound in
+// src/audio (which only hears the sound calls each step makes; it never affects the game).
 //
 // The sequence follows the original (Flashmain.c main, PlayGame, DoCompleteGame): the options
 // panel (the original's start-up dialog), then the title loop; any key or click goes to the level
@@ -12,18 +13,26 @@ import { GameOver } from '../shell/gameover.mjs';
 import { render } from '../render/canvas.mjs';
 import { InputState, packInput, MOUSE_MODES } from './input.mjs';
 import { Storage, MemoryStore } from './storage.mjs';
+import { AudioEngine } from '../audio/engine.mjs';
+import { SOUND_IDS, UNREACHED } from '../audio/sounds.mjs';
+import { originalSounds } from '../audio/originals.mjs';
+import { renderSound } from '../audio/synth.mjs';
 
 const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Space', 'KeyE'];
 const TICK_MS = 1000 / 60.15;                    // one Macintosh tick
 const MAX_STEPS_PER_FRAME = 8;                   // a longer stall is dropped, not replayed
+const VOLUME_KEYS = { '-': -1, '_': -1, '=': 1, '+': 1 };   // GameEvent.c: SKVolume(volume -/+ 1), 0 to 8
 
-export function startApp(data, win = window) {
+// soundPack: the original sound effects (arashi-sounds.json), or null to have only the authored ones.
+export function startApp(data, win = window, soundPack = null) {
   const doc = win.document, $ = (id) => doc.getElementById(id);
   const canvas = $('screen'), ctx = canvas.getContext('2d');
   const overlay = $('overlay'), heading = $('panel-heading'), text = $('panel-text'), primary = $('primary');
   const note = $('note'), modeSelect = $('mouse-mode'), sensSelect = $('sensitivity'), reverseKeys = $('reverse-keys');
   const gameModeSelect = $('game-mode'), fuseScores = $('fuse-scores'), saveButton = $('save-game'), endButton = $('end-game');
   const shellOptions = $('shell-options'), status = $('status');
+  const masterVolume = $('master-volume'), sfxVolume = $('sfx-volume'), muted = $('muted'), loudSounds = $('loud-sounds');
+  const soundSet = $('sound-set'), audioMixing = $('audio-mixing'), soundCheck = $('sound-check'), soundPlay = $('sound-play'), audioState = $('audio-state');
   const params = new URLSearchParams(win.location.search);
   // Review starts (?level=N, ?seed=N) skip the title and level select and never touch the tables.
   const review = params.has('level') || params.has('seed') ? { level: Math.max(1, Math.trunc(Number(params.get('level')) || 1)), seed: params.has('seed') ? Number(params.get('seed')) : null } : null;
@@ -34,6 +43,11 @@ export function startApp(data, win = window) {
   const settings = storage.loadSettings();
   const records = storage.loadRecords();
   const input = new InputState();
+  const originals = soundPack ? originalSounds(soundPack) : null;
+  const soundsFor = (name) => (name === 'original' && originals ? originals : renderSound);
+  let audio;
+  try { audio = new AudioEngine({ settings, sounds: soundsFor(settings.soundSet) }); } catch { audio = new AudioEngine({ createContext: null, settings }); }
+  let audioClock = 0;                               // game time in seconds: the steps' ticks, never the wall clock
   const options = { ...DEFAULT_OPTIONS };
   const selectMemory = { thelevel: 0 };            // STLevelSelect.c keeps it in a static variable
   let highestLastLevel = 9;                         // GameLoop.c: kept while the program runs
@@ -49,6 +63,13 @@ export function startApp(data, win = window) {
     reverseKeys.checked = settings.reverseKeys;
     gameModeSelect.value = String(settings.restart);
     fuseScores.checked = settings.showFuseScores;
+    masterVolume.value = String(settings.masterVolume);
+    sfxVolume.value = String(settings.sfxVolume);
+    muted.checked = settings.muted;
+    loudSounds.checked = settings.loudSounds;
+    audioMixing.value = settings.audioMixing;
+    soundSet.value = originals ? settings.soundSet : 'authored';
+    soundSet.querySelector('option[value=original]').disabled = !originals;
   }
   function readOptions() {
     settings.mouseMode = modeSelect.value;
@@ -62,6 +83,15 @@ export function startApp(data, win = window) {
     options.sensitivity = settings.sensitivity;
     options.showFuseScores = settings.showFuseScores;
     input.reverseKeys = settings.reverseKeys;
+    settings.masterVolume = Math.max(0, Math.min(100, Math.round(Number(masterVolume.value)) || 0));
+    settings.sfxVolume = Math.max(0, Math.min(100, Math.round(Number(sfxVolume.value)) || 0));
+    settings.muted = muted.checked;
+    settings.loudSounds = loudSounds.checked;
+    settings.audioMixing = audioMixing.value === 'layered' ? 'layered' : 'classic';
+    if (originals) settings.soundSet = soundSet.value === 'authored' ? 'authored' : 'original';
+    audio.apply(settings);
+    audio.useSounds(soundsFor(settings.soundSet));
+    showAudioState();
     if (screen instanceof Game) {
       Object.assign(screen.options, { absMove: options.absMove, rotationType: options.rotationType, sensitivity: options.sensitivity });
       if (replay) replay.optionChanges.push({ step: replay.steps.length, options: { ...screen.options } });
@@ -69,6 +99,24 @@ export function startApp(data, win = window) {
     storage.saveSettings(settings);
   }
   const inGame = () => screen instanceof Game || screen instanceof GameOver;
+
+  // ---- sound ----------------------------------------------------------------------------------
+  function showAudioState() {
+    const s = audio.state;
+    audioState.textContent = s === 'unavailable' ? 'No sound in this browser (Web Audio missing).'
+      : s === 'failed' ? 'Sound could not be started in this browser.'
+        : s === 'locked' ? 'Sound starts with the first click or key.'
+          : settings.muted ? 'Sound muted.' : `Sound on (${settings.masterVolume}%).`;
+  }
+  function unlockAudio() { audio.unlock(); showAudioState(); }
+  // Original -/+ keys: the volume in eight steps (SKVolume 0..8), here the master volume.
+  const VOLUME_STEPS = [0, 13, 25, 38, 50, 63, 75, 88, 100];
+  function volumeKey(dir) {
+    const v = settings.masterVolume;
+    const next = dir < 0 ? [...VOLUME_STEPS].reverse().find((x) => x < v) ?? 0 : VOLUME_STEPS.find((x) => x > v) ?? 100;
+    masterVolume.value = String(next);
+    readOptions();
+  }
 
   // ---- drawing --------------------------------------------------------------------------------
   function resize() {
@@ -145,6 +193,8 @@ export function startApp(data, win = window) {
   }
 
   function begin() {
+    unlockAudio();
+    audio.resume();
     overlay.hidden = true;
     paused = false;
     input.clear();
@@ -165,12 +215,20 @@ export function startApp(data, win = window) {
     acc = 0; last = null;
     dragging = false;
     if (doc.pointerLockElement === canvas) doc.exitPointerLock();
+    audio.suspend();                               // stop now; nothing is kept to play later
     showPanel('Paused', reason + ' Nothing happens while paused; select Resume to continue.', 'Resume');
     draw();
   }
 
   // One step of whichever screen is up. Inputs that only mean "a press happened" are consumed here.
   function stepScreen() {
+    const stepped = screen, ticks = screen.stepTicks();
+    const result = stepOne();
+    audio.handle(stepped.sounds, audioClock);       // after the step; the game never sees this
+    audioClock += ticks / 60.15;
+    return result;
+  }
+  function stepOne() {
     const presses = pending;
     pending = { start: false, quit: false, click: false, keys: [], scroll: 0 };
     if (screen instanceof Game) {
@@ -234,7 +292,7 @@ export function startApp(data, win = window) {
 
   // ---- controls -------------------------------------------------------------------------------
   primary.addEventListener('click', () => {
-    if (paused) { paused = false; overlay.hidden = true; input.clear(); acc = 0; last = null; canvas.focus(); capture(); describe(); return; }
+    if (paused) { paused = false; overlay.hidden = true; input.clear(); acc = 0; last = null; unlockAudio(); audio.resume(); canvas.focus(); capture(); describe(); return; }
     screen = null;
     begin();
   });
@@ -253,11 +311,20 @@ export function startApp(data, win = window) {
     stepScreen();
     draw();
   });
-  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores]) control.addEventListener('change', readOptions);
+  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores, muted, loudSounds, audioMixing, soundSet]) control.addEventListener('change', readOptions);
+  for (const control of [masterVolume, sfxVolume]) control.addEventListener('input', readOptions);
+  for (const id of SOUND_IDS) {
+    if (UNREACHED.includes(id)) continue;
+    const o = doc.createElement('option');
+    o.value = o.textContent = id;
+    soundCheck.appendChild(o);
+  }
+  soundPlay.addEventListener('click', () => { audio.preview(soundCheck.value); showAudioState(); });
 
   canvas.addEventListener('mousedown', (e) => {
     if (paused || !screen) return;
     e.preventDefault();
+    unlockAudio();
     canvas.focus();
     if (e.button === 1) { pause('Middle button pressed.'); return; }
     if (e.button === 0 && doc.pointerLockElement !== canvas) { dragging = true; capture(); }
@@ -281,6 +348,12 @@ export function startApp(data, win = window) {
   canvas.addEventListener('auxclick', (e) => e.preventDefault());
 
   win.addEventListener('keydown', (e) => {
+    if (Object.hasOwn(VOLUME_KEYS, e.key) && !(e.target && /^(INPUT|SELECT)$/.test(e.target.tagName) && e.target.type !== 'checkbox')) {
+      e.preventDefault();
+      volumeKey(VOLUME_KEYS[e.key]);
+      return;
+    }
+    if (screen && !paused && overlay.hidden) unlockAudio();
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (screen && !paused && overlay.hidden) { e.preventDefault(); pause(e.code === 'KeyP' ? 'P pressed.' : 'Escape pressed.'); }
       return;
@@ -317,11 +390,13 @@ export function startApp(data, win = window) {
     get replay() { return replay; },
     get captureFailed() { return captureFailed; },
     get highestLastLevel() { return highestLastLevel; },
-    records, settings, review, input, pause, storageProblems: storage.problems,
+    get audioClock() { return audioClock; },
+    records, settings, review, input, pause, audio, storageProblems: storage.problems,
   };
 
   settingsToForm();
   readOptions();
+  showAudioState();
   resize();
   showPanel('Arashi Redux', review
     ? `Review start: level ${review.level}${review.seed !== null ? ', seed ' + review.seed : ''}. Goes straight into the game; scores and progress are not recorded.`
