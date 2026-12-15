@@ -4,6 +4,22 @@
 // Behaviour kept from the original: lazy evaluation cached per level, later assignments replace
 // earlier ones, "a min b" is a lower bound and "a max b" an upper bound, a circular reference
 // reads the stale value, a parse error stops reading the script for good.
+//
+// Three details follow the shipped 1.1.1 68k code rather than plain C semantics; they were read
+// from its disassembly (docs/M2A_FIDELITY.md):
+//  - "^" is the THINK C library pow, which answers a domain error with minus infinity, not NaN;
+//  - "<" is true and "min" takes its right-hand side when a NaN is involved (the code branches
+//    on integer-style conditions after the SANE compare);
+//  - ">" , "=" and "max" treat a NaN the ordinary way.
+
+// THINK C ANSI pow as compiled into Arashi 1.1.1 (CODE 4, "pow"): a negative base with a
+// non-integer exponent sets errno to EDOM and returns the library's minus-infinity constant.
+// The zero-base case is as reported from the same disassembly; the shipped script never reaches it.
+export function thinkCPow(x, y) {
+  if (x < 0 && y !== Math.trunc(y)) return -Infinity;
+  if (x === 0 && y <= 0) return -Infinity;
+  return Math.pow(x, y);
+}
 
 const KEYWORDS = new Map([['min', 'min'], ['max', 'max'], ['random', 'fun0'], ['sin', 'fun1'], ['cos', 'fun1'], ['int', 'fun1'], ['round', 'fun1'], ['level', 'level']]);
 
@@ -171,11 +187,11 @@ export class ArashiScript {
             case '*': b = st.pop(); st[st.length - 1] *= b; break;
             case '/': b = st.pop(); st[st.length - 1] /= b; break;
             case '%': b = st.pop(); st[st.length - 1] %= b; break;   // fmod
-            case '^': b = st.pop(); st[st.length - 1] = Math.pow(st[st.length - 1], b); break;
+            case '^': b = st.pop(); st[st.length - 1] = thinkCPow(st[st.length - 1], b); break;
             case '>': b = st.pop(); st[st.length - 1] = st[st.length - 1] > b ? 1 : 0; break;
-            case '<': b = st.pop(); st[st.length - 1] = st[st.length - 1] < b ? 1 : 0; break;
+            case '<': b = st.pop(); st[st.length - 1] = !(st[st.length - 1] >= b) ? 1 : 0; break;      // true for a NaN
             case '=': b = st.pop(); st[st.length - 1] = st[st.length - 1] === b ? 1 : 0; break;
-            case 'min': b = st.pop(); if (st[st.length - 1] < b) st[st.length - 1] = b; break;
+            case 'min': b = st.pop(); if (!(st[st.length - 1] >= b)) st[st.length - 1] = b; break;       // also replaces a NaN
             case 'max': b = st.pop(); if (st[st.length - 1] > b) st[st.length - 1] = b; break;
             case 'neg': st[st.length - 1] = -st[st.length - 1]; break;
             case 'abs': if (st[st.length - 1] < 0) st[st.length - 1] = -st[st.length - 1]; break;

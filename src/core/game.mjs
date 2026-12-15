@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Classic simulation for the M1 slice: player, shots, Flippers, centre stars, debris, level flow.
+// Classic simulation: player, shots, Flippers, Tankers, Spikers with spikes and plasma, centre
+// stars, debris, level flow.
 // Translated from the original Macintosh sources of Arashi 1.1.1 (STPlayer.c, STShots.c,
-// STFlipper.c, STStars.c, STCrack.c, Shapes.c, STFlyThru.c, GameLoop.c, STInterface.c, VAExplode.c),
+// STFlipper.c, STTanker.c, STSpikes.c, STStars.c, STCrack.c, Shapes.c, STFlyThru.c, GameLoop.c,
+// STInterface.c, VAExplode.c),
 // Copyright (c) 1989-1994 Juri Munkki and the Project STORM team, MIT licence
 // (research/ARASHI-LICENSE.txt). Function names follow the C so each rule can be traced.
 //
@@ -14,6 +16,8 @@ import { createLevelScript, loadLevel } from './level.mjs';
 
 export const MAXSHOTS = 9;
 export const MAXFLIPPERS = 20;
+export const MAXTANKERS = 10;
+export const MAXSEGS = 32;
 export const MAXCRACKS = 60;
 export const MAXCENTERSTARS = 10;
 export const NUMEXPLOSIONS = 30;
@@ -25,16 +29,22 @@ export const STEP_MS = 1000 * STEP_TICKS / TICKS_PER_SECOND;
 
 const DROPSPEED = 5;
 const POSTMORTEMTIMER = 60;
+const NEXTBLOWTIMER = 2;
+const PLASMARANGE = 5;
+// DoWatchSpikesMsg holds the game for 120 ticks: 41 steps of 3 ticks (ticks 0, 3, ... 120).
+export const SPIKE_MESSAGE_STEPS = 41;
 const ARRIVALSPEED = 8;
 const CENTERSTARTRATIO = 96;
 const HERO_SHIFTS = [1, 2, 3, 4, 4, 5, 6, 7];
 
 export const HeroPlaying = 0, HeroFlying = 1, HeroDropping = 2, HeroCracking = 3,
   HeroDisintegrating = 4, HeroPostMortem = 5, HeroDead = 6;
-export const FlipMask = 1;
+export const FlipMask = 1, PlasMask = 2, SpikeMask = 16;
+export const FlipTank = 0, FuseTank = 1, PulsTank = 2, TANKTYPES = 3;
 const STAR = 0, INACTIVE = 1, ACTIVE = 2;                    // Flipper states; negative = star arrived
 const STAR_AVAILABLE = 0, STAR_USED = 1, STAR_UNAVAILABLE = 2;
-const FlipperLeft = 0, FlipperRight = 1, FlyingVector = 5;   // debris kinds (STCrack.h)
+const FlipperLeft = 0, FlipperRight = 1, PlayerLeft = 2, PlayerRight = 3, FlyingVector = 5;   // debris kinds (STCrack.h)
+const NOTIFY_FLIPPER = 0, NOTIFY_TANKER = 1;                // who a centre star turns into
 const STBonusGivenMask = 0x0010, ShowSuperZapMsgMask = 0x0020, FLAGSMASK = 0x7fff;
 
 // Colour numbers in the display list: 0-6 are the animated colours, 7-9 the three
@@ -74,6 +84,14 @@ export class Game {
     this.flippers = [];
     for (let i = 0; i < MAXFLIPPERS; i++) this.flippers.push({ state: INACTIVE, lane: 0, levelF: 0, vertex: 0, mirror: 0, rotation: 0, direction: 0 });
     this.activeFlippers = 0;
+    this.tankers = [];
+    for (let i = 0; i < MAXTANKERS; i++) this.tankers.push({ tanktype: 0, state: INACTIVE, levelF: 0, lane: 0 });
+    this.activeTankers = 0;
+    this.activeTypes = [0, 0, 0];
+    // One Spiker record per lane: top of the spike, the Spiker ("ball"), its direction, a plasma bolt.
+    this.spikers = [];
+    for (let i = 0; i < MAXSEGS; i++) this.spikers.push({ top: DEPTH, ballF: 0, direction: 0, plasmaF: 0 });
+    this.spikeRotAngle = 0;
     this.stars = [];
     this.firstUnused = 0;
     this.cracks = [];
@@ -84,6 +102,8 @@ export class Game {
     this.fieldVisible = false;
     this.fieldDistance = 0;
     this.flyField = 6;
+    this.flySpike = 5;
+    this.messageSteps = 0;
     this.message = '';
     this.beginLevel();
   }
@@ -165,12 +185,17 @@ export class Game {
     if (this.fieldDistance < 0) this.fieldDistance = 0;
   }
 
+  // STInitialize, in the original order.
   stInitialize() {
     this.initCStars();
-    this.shots.length = 0;
     this.initPlayer();
+    this.initSpikes();
+    this.shots.length = 0;
     for (const f of this.flippers) f.state = INACTIVE;
     this.activeFlippers = 0;
+    for (const t of this.tankers) t.state = INACTIVE;
+    this.activeTankers = 0;
+    this.activeTypes = [0, 0, 0];
     this.cracks.length = 0;
   }
 
@@ -200,8 +225,17 @@ export class Game {
         if (H.state === HeroFlying) this.beginFlyThru();
         else if (H.state === HeroDead) this.afterDeath();
         break;
+      case 'spikemsg':
+        this.stepSpikeMessage(input);
+        break;
       case 'fly':
         this.stepFlyThru(input);
+        break;
+      case 'flywait':
+        // A ship that hit a spike finishes its last moments after the ride has ended.
+        this.updatePlayer(input);
+        this.updateCracks();
+        if (H.state === HeroFlying || H.state === HeroDead) this.finishFlyThru();
         break;
       case 'flyout':
         this.stepFlyOut();
@@ -230,9 +264,12 @@ export class Game {
 
   afterDeath() {
     if (this.hero.lives > 0) {
-      // Next ship on the same level: enemies still owed stay owed, the field is not reloaded.
+      // Next ship on the same level: enemies still owed stay owed, spikes stay as they were,
+      // the field is not reloaded.
+      this.fieldVisible = true;                 // RedrawField
       this.removeLife();
       this.stInitialize();
+      this.phase = 'play';
     } else {
       // STFlyOutLoop
       this.colors = this.starColors();
@@ -263,21 +300,57 @@ export class Game {
     colors[spikeColor] = colors[7].slice();
     colors[this.flyField] = colors[8].slice();
     this.colors = colors;
+    this.flySpike = spikeColor;
     L.totalCount = 0;
     L.flCount = 0;
+    for (const t of L.tk) t.count = 0;
+    if (L.showSpikesMsg) {
+      // DoWatchSpikesMsg (levels 4 to 8): the warning stays up while ship, shots and Spikers go on.
+      this.message = 'AVOID SPIKES';
+      this.messageSteps = SPIKE_MESSAGE_STEPS;
+      this.phase = 'spikemsg';
+    } else this.startFlyThru();
+  }
+
+  stepSpikeMessage(input) {
+    this.updatePlayer(input);
+    this.updateShots();
+    this.updateSpikes();
+    this.updateCracks();
+    if (--this.messageSteps <= 0) { this.message = ''; this.startFlyThru(); }
+  }
+
+  startFlyThru() {
     this.sound('FlyThru');
     this.phase = 'fly';
   }
 
   stepFlyThru(input) {
     const H = this.hero;
-    if (H.flydepth === 2) this.fieldVisible = false;   // erased after the first ride frame was shown
+    if (H.flydepth === 2) {
+      // After the first ride frame was shown the still field and spikes are erased (RedrawField,
+      // RedrawSpikes); RedrawSpikes also stops every Spiker.
+      this.fieldVisible = false;
+      for (let i = 0; i < this.grid.numsegs; i++) this.spikers[i].direction = 0;
+    }
     if (H.flydepth < DEPTH) this.updateShots();
     this.flyGrid();
+    this.flySpikes(this.flySpike);
     if (H.flydepth < DEPTH) this.updatePlayer(input);
     this.updateCracks();
     H.flydepth += 2;
-    if (H.flydepth >= DEPTH - ZOOMDEPTH) this.beginLevel();
+    if (H.flydepth >= DEPTH - ZOOMDEPTH || H.state === HeroDead) {
+      if (H.state !== HeroFlying && H.state !== HeroDead) this.phase = 'flywait';
+      else this.finishFlyThru();
+    }
+  }
+
+  finishFlyThru() {
+    if (this.hero.state === HeroDead) {
+      // Lost on a spike: same level again, nothing left to shoot, the spikes as they now are.
+      this.colors = this.levelClot();
+      this.afterDeath();
+    } else this.beginLevel();
   }
 
   flyGrid() {
@@ -309,6 +382,8 @@ export class Game {
     this.updatePlayer(input);
     this.updateFlippers();
     this.updateShots();
+    this.updateSpikes();
+    this.updateTankers();
     this.updateCracks();
   }
 
@@ -350,11 +425,33 @@ export class Game {
     this.blowUpPlayer(g.x[H.lane][d], g.y[H.lane][d], g.x[H.lane + 1][d] - g.x[H.lane][d], g.y[H.lane + 1][d] - g.y[H.lane][d], H.shifter);
   }
 
+  // The ship splits down the middle (spike hit).
+  crackPlayer() {
+    const H = this.hero, g = this.grid;
+    const x = g.x[H.lane][0], y = g.y[H.lane][0], x2 = g.x[H.lane + 1][0], y2 = g.y[H.lane + 1][0];
+    const dx = x - x2, dy = y - y2, delta = Math.trunc(g.unitlen[0] * 4 / 3);
+    let angle = g.nextSeg[H.lane];
+    this.addCrack(x, y, (dx >> 3) - (dy >> 2), (dy >> 3) + (dx >> 2), this.level.shColor[0], delta, PlayerLeft, angle, 4, POSTMORTEMTIMER);
+    angle = ANGLES - angle;
+    if (angle >= ANGLES) angle -= ANGLES;
+    this.addCrack(x2, y2, -(dx >> 3) - (dy >> 2), -(dy >> 3) + (dx >> 2), this.level.shColor[0], delta, PlayerRight, angle, 4, POSTMORTEMTIMER);
+  }
+
   playerCapture(status) {
     const H = this.hero;
     if (status & FlipMask) {
       H.state = HeroDropping;
       this.sound('FallYell');
+    } else if (status & PlasMask) {
+      H.state = HeroDisintegrating;
+      H.timer = NEXTBLOWTIMER;
+      this.nukePlayer();
+      this.sound('PhazerOut');
+    } else if (status & SpikeMask) {
+      H.state = HeroPostMortem;
+      H.timer = POSTMORTEMTIMER;
+      this.crackPlayer();
+      this.sound('FallZap');
     }
     this.cumulativerr = 0;
   }
@@ -435,6 +532,16 @@ export class Game {
           this.sound('Blow');
         }
         drawPlayerFlag = true;
+        break;
+      case HeroDisintegrating:
+        drawPlayerFlag = false;
+        H.timer--;
+        if (H.timer <= 0) {
+          H.state = HeroPostMortem;
+          H.timer = POSTMORTEMTIMER;
+          H.shifter = (H.shifter + 4) & 7;
+          this.nukePlayer();
+        }
         break;
       case HeroPostMortem:
         drawPlayerFlag = false;
@@ -572,10 +679,14 @@ export class Game {
     return 0;
   }
 
+  // VAExplosion. A position outside the depth tables (the original reads stray memory there)
+  // shows nothing.
+  vaExplosion(x, y, size, color) {
+    if (this.explosions.length < NUMEXPLOSIONS && Number.isInteger(x) && Number.isInteger(y)) this.explosions.push({ x, y, size, color, frame: 0 });
+  }
+
   explodeShot(lane, level) {
-    if (this.explosions.length < NUMEXPLOSIONS) {
-      this.explosions.push({ x: this.grid.xc[lane][level], y: this.grid.yc[lane][level], size: 3 - Math.trunc((level << 2) / (DEPTH + 1)), color: this.va.color, frame: 0 });
-    }
+    this.vaExplosion(this.grid.xc[lane][level], this.grid.yc[lane][level], 3 - Math.trunc((level << 2) / (DEPTH + 1)), this.va.color);
   }
 
   drawShot(lane, level) {
@@ -655,7 +766,7 @@ export class Game {
       f.levelF = DEPTH << 16;
       f.mirror = 0;
       f.direction = this.rng.random() < 0 ? this.level.flRot : -this.level.flRot;
-      this.starApproach(index, this.level.flColor);
+      this.starApproach(NOTIFY_FLIPPER, index, this.level.flColor);
       this.activeFlippers++;
     }
   }
@@ -750,7 +861,7 @@ export class Game {
     for (const f of this.flippers) {
       if (f.state < 0) {
         // The star reached the far rim: grow into a Flipper hanging from that vertex.
-        f.vertex = Math.trunc(-(f.state + 1) / STARDIVISION);
+        f.vertex = (-(f.state + 1) / STARDIVISION) | 0;
         f.state = ACTIVE;
         if (!g.wraps && f.vertex === 0) f.vertex = 1;
         if (f.vertex > g.numsegs) f.vertex = g.numsegs;
@@ -764,12 +875,289 @@ export class Game {
     L.activeCount += this.activeFlippers;
   }
 
+  // CreateSplitFlippers: the two Flippers left by a Tanker, one on each side of its lane.
+  createSplitFlippers(lane, level) {
+    const g = this.grid;
+    for (let i = 0; i < 2; i++) {
+      if (this.activeFlippers < MAXFLIPPERS) {
+        const f = this.flippers.find((x) => x.state === INACTIVE);
+        f.vertex = lane + i;
+        if (f.vertex >= g.numsegs) f.vertex -= g.numsegs;
+        f.state = ACTIVE;
+        f.levelF = level << 16;
+        f.mirror = 0;
+        f.direction = i ? this.level.flRot : -this.level.flRot;
+        let delta = g.nextSeg[f.vertex] - g.prevSeg[f.vertex];
+        if (delta < 0) delta += ANGLES;
+        if (f.direction < 0) f.rotation = g.nextSeg[f.vertex] - Math.trunc(delta / 2);
+        else f.rotation = g.prevSeg[f.vertex] + Math.trunc(delta / 2);
+        // The angle is not brought into range here; the first rotation step does that. The lane
+        // is recomputed then too, before anything reads it (the C indexes past the table row here).
+        f.lane = g.laneSel[f.vertex][((f.rotation % ANGLES) + ANGLES) % ANGLES];
+        this.activeFlippers++;
+      }
+    }
+  }
+
+  // ---- Tankers (STTanker.c) -------------------------------------------------------------------
+  drawTanker(cx, cy, dx, dy, tanktype) {
+    this.va.color = this.level.tk[tanktype].color;
+    const x1 = dx >> 1, y1 = dy >> 1, x2 = dx >> 2, y2 = dy >> 2;
+    this.moveTo(cx, cy);
+    this.lineTo(cx + x1 + y1, cy + y1 - x1);
+    this.lineTo(cx + dx, cy + dy);
+    this.lineTo(cx + x1 - y1, cy + y1 + x1);
+    this.lineTo(cx, cy);
+    this.lineTo(cx + x2, cy + y2);
+    this.lineTo(cx + x1 - y2, cy + y1 + x2);
+    this.lineTo(cx + dx - x2, cy + dy - y2);
+    this.lineTo(cx + x1 + y2, cy + y1 - x2);
+    this.lineTo(cx + x2, cy + y2);
+    this.moveTo(cx + dx - x2, cy + dy - y2);
+    this.lineTo(cx + dx, cy + dy);
+  }
+
+  createNewTanker(tanktype) {
+    if (this.activeTankers < MAXTANKERS) {
+      const index = this.tankers.findIndex((t) => t.state === INACTIVE), t = this.tankers[index];
+      t.tanktype = tanktype;
+      t.state = STAR;
+      t.lane = 0;
+      t.levelF = DEPTH << 16;
+      this.starApproach(NOTIFY_TANKER, index, this.level.tk[tanktype].color);
+      this.activeTankers++;
+      this.activeTypes[tanktype]++;
+    }
+  }
+
+  updateActiveTanker(t) {
+    const g = this.grid, L = this.level, type = L.tk[t.tanktype];
+    let split = false;
+    t.levelF = (t.levelF - type.speed) | 0;
+    if ((t.levelF >> 16) <= 0) {
+      // Reached the rim: it opens there, and the lane is deadly for that step.
+      t.levelF &= 0xffff;
+      this.hero.lanestat[t.lane] |= FlipMask;
+      split = true;
+    } else {
+      const depth = t.levelF >> 16, x = g.x[t.lane][depth], y = g.y[t.lane][depth];
+      this.drawTanker(x, y, g.x[t.lane + 1][depth] - x, g.y[t.lane + 1][depth] - y, t.tanktype);
+      const zap = this.shotHitTest(t.lane, depth);
+      if (zap) {
+        this.sound('Zroom');
+        this.increaseScore(type.points);
+        if (zap !== -2) split = true;
+        else {
+          // A superzap destroys it whole.
+          L.totalCount--;
+          t.state = INACTIVE;
+          this.activeTankers--;
+          this.activeTypes[t.tanktype]--;
+          type.count--;
+        }
+      }
+    }
+    if (split) {
+      type.count--;
+      if (t.tanktype === FlipTank) {
+        L.flCount += 2;
+        this.createSplitFlippers(t.lane, t.levelF >> 16);
+      }
+      L.totalCount++;                            // one Tanker fewer, two Flippers more
+      t.state = INACTIVE;
+      this.activeTankers--;
+      this.activeTypes[t.tanktype]--;
+    }
+  }
+
+  updateTankers() {
+    const g = this.grid, L = this.level;
+    for (const t of this.tankers) {
+      if (t.state < 0) {
+        t.lane = (-(t.state + 1) / STARDIVISION) | 0;
+        t.state = ACTIVE;
+        if (g.wraps) {
+          if (t.lane >= g.numsegs) t.lane = g.numsegs - 1;
+        } else if (t.lane > g.numsegs - 2) t.lane = g.numsegs - 2;
+        else if (t.lane <= 0) t.lane = 1;
+      } else if (t.state === ACTIVE) this.updateActiveTanker(t);
+    }
+    for (let i = 0; i < TANKTYPES; i++) {
+      if (this.activeTankers < MAXTANKERS && L.tk[i].count > this.activeTypes[i]) {
+        if (this.rng.posRandom() < L.tk[i].prob + L.probIncrease) this.createNewTanker(i);
+      }
+      L.starCount += L.tk[i].count - this.activeTypes[i];
+      L.activeCount += this.activeTypes[i];
+    }
+  }
+
+  // ---- Spikers, spikes and plasma (STSpikes.c) ------------------------------------------------
+  // Depths are 16.16 fixed point as in the C union; these read and write the integer part.
+  static fixedInt(f) { return f >> 16; }
+  static setFixedInt(f, i) { return (i << 16) | (f & 0xffff); }
+
+  initSpikes() {
+    const L = this.level;
+    this.spikeRotAngle = 0;
+    for (let i = 0; i < this.grid.numsegs; i++) {
+      const sp = this.spikers[i];
+      sp.direction = 0;
+      sp.plasmaF = Game.setFixedInt(sp.plasmaF, DEPTH + 1);    // no plasma flying
+      if (L.spStart >= 0) sp.top = L.spStart;
+    }
+    L.spStart = -1;                              // spikes are laid once per level, not once per ship
+  }
+
+  // The dice for a new Spiker. The original rolls for every idle lane on every step, on every
+  // level, even where the chance is zero.
+  spikerDice() { return this.rng.posRandom(); }
+
+  drawSpiker(cx, cy, size, angle) {
+    this.va.color = this.level.spColor[0];
+    size >>= 2;
+    let dx = Math.trunc((size * COSINS[angle]) / 256), dy = Math.trunc((size * SINS[angle]) / 256);
+    for (let i = 0; i < 5; i++) {
+      angle += ANGLES / 5;
+      if (angle >= ANGLES) angle -= ANGLES;
+      this.moveTo(cx + dx, cy + dy);
+      dx = Math.trunc((size * COSINS[angle]) / 256);
+      dy = Math.trunc((size * SINS[angle]) / 256);
+      this.lineTo(cx + dx, cy + dy);
+    }
+  }
+
+  drawPlasma(lane, level) {
+    const g = this.grid, size = g.unitlen[level], x = g.xc[lane][level], y = g.yc[lane][level];
+    let angle = (level * 21 + ANGLES) % ANGLES;
+    this.moveTo(x, y);
+    for (let i = 0; i < 3; i++) {
+      angle += ANGLES / 3;
+      if (angle >= ANGLES) angle -= ANGLES;
+      const dx = (COSINS[angle] * size) >> 10, dy = (SINS[angle] * size) >> 10;
+      this.va.color = this.level.spColor[1];
+      this.lineTo(x + dx, y + dy);
+      this.va.color = this.level.spColor[2];
+      this.spot(x - (dx >> 1), y - (dy >> 1));
+    }
+  }
+
+  // A shot takes shPower depth units off the spike for 1 point.
+  dropSpike(lane) {
+    const g = this.grid, sp = this.spikers[lane], H = this.hero, d = sp.top - H.flydepth;
+    this.vaExplosion(g.xc[lane][d], g.yc[lane][d], sp.top > DEPTH / 2 ? 0 : 1, 5);
+    this.increaseScore(this.level.spSpikePoints);
+    sp.top += this.level.shPower;
+    if (sp.top >= DEPTH) sp.top = DEPTH + 999;
+  }
+
+  killSpiker(lane) {
+    const g = this.grid, sp = this.spikers[lane], ball = Game.fixedInt(sp.ballF);
+    if (sp.direction && ball < DEPTH) {
+      this.vaExplosion(g.xc[lane][ball], g.yc[lane][ball], ball > DEPTH / 2 ? 1 : 2, 0);
+      this.sound('Dziung');
+      this.increaseScore(this.level.spPoints);
+      sp.direction = 0;
+    }
+  }
+
+  blowPlasma(lane) {
+    const g = this.grid, sp = this.spikers[lane], level = Game.fixedInt(sp.plasmaF);
+    this.vaExplosion(g.xc[lane][level] + 1, g.yc[lane][level] + 1, 1, this.level.spColor[2]);
+    this.sound('Dziung');
+    this.increaseScore(this.level.spPlPoints);
+    sp.plasmaF = Game.setFixedInt(sp.plasmaF, DEPTH + 1);
+  }
+
+  spikeShotTests() {
+    const H = this.hero, g = this.grid;
+    if (H.superzapping === 1 && H.flydepth === 0) {
+      for (let i = 0; i < g.numsegs; i++) {
+        if (Game.fixedInt(this.spikers[i].ballF) < DEPTH) this.killSpiker(i);
+        if (Game.fixedInt(this.spikers[i].plasmaF) < DEPTH) this.blowPlasma(i);
+      }
+    }
+    for (let i = 0; i < this.shots.length; i++) {
+      const shp = this.shots[i], sp = this.spikers[shp.lane], shotlevel = shp.level + H.flydepth;
+      let used = false;
+      if (shotlevel > sp.top) {
+        if (shotlevel <= DEPTH) this.dropSpike(shp.lane);
+        if (shotlevel > Game.fixedInt(sp.ballF)) this.killSpiker(shp.lane);
+        used = true;
+      } else if (H.flydepth === 0 && shotlevel > Game.fixedInt(sp.plasmaF)) {
+        this.explodeShot(shp.lane, shotlevel);
+        this.blowPlasma(shp.lane);
+        used = true;
+      }
+      if (used) {
+        this.shots[i] = this.shots[this.shots.length - 1];
+        this.shots.pop();
+        i--;
+      }
+    }
+  }
+
+  updateSpikes() {
+    const g = this.grid, L = this.level, H = this.hero;
+    this.spikeRotAngle += 5;
+    if (this.spikeRotAngle >= ANGLES) this.spikeRotAngle -= ANGLES;
+    this.va.color = 0;
+    for (let i = 0; i < g.numsegs; i++) {
+      const sp = this.spikers[i];
+      let j = sp.top;
+      if (sp.direction) {
+        sp.ballF = (sp.ballF + sp.direction) | 0;
+        const k = Game.fixedInt(sp.ballF);
+        if (k <= L.spTop) sp.direction = L.spSpeed;          // at the top: turn back down
+        else if (k >= DEPTH) sp.direction = 0;               // back at the far end: gone
+        if (k < j) { j = k; sp.top = k; }                    // ChangeSpike: the spike grows behind it
+        if (sp.direction) this.drawSpiker(g.xc[i][k], g.yc[i][k], g.unitlen[k], this.spikeRotAngle);
+      } else if (this.spikerDice() < L.spProb) {
+        sp.direction = -L.spSpeed;
+        sp.ballF = Game.setFixedInt(sp.ballF, DEPTH);
+        if (Game.fixedInt(sp.plasmaF) > DEPTH && L.spPlasma) sp.plasmaF = Game.setFixedInt(sp.plasmaF, DEPTH);
+      }
+      if (Game.fixedInt(sp.plasmaF) <= DEPTH) {
+        sp.plasmaF = (sp.plasmaF - L.spPlSpeed) | 0;
+        const p = Game.fixedInt(sp.plasmaF);
+        this.drawPlasma(i, p);
+        if (p < 0) {
+          this.sound('Whiz');
+          sp.plasmaF = Game.setFixedInt(sp.plasmaF, DEPTH + 1);
+          H.lanestat[i] |= PlasMask;
+        } else if (p < PLASMARANGE) H.lanestat[i] |= PlasMask;
+      }
+      if (j < DEPTH) {
+        this.va.color = L.spColor[1];
+        this.pixel(g.xc[i][j], g.yc[i][j]);
+      }
+    }
+    this.spikeShotTests();
+  }
+
+  // FlySpikes: spikes during the ride. One that has reached the ship's depth makes its lane deadly.
+  flySpikes(color) {
+    const g = this.grid, H = this.hero;
+    this.spikeShotTests();
+    const botlevel = DEPTH - H.flydepth;
+    for (let i = 0; i < g.numsegs; i++) {
+      let toplevel = this.spikers[i].top - H.flydepth;
+      if (toplevel <= ZOOMDEPTH) toplevel = ZOOMDEPTH + 1;
+      if (toplevel < botlevel) {
+        if (toplevel <= 0) H.lanestat[i] |= SpikeMask;
+        this.va.color = this.level.spColor[1];
+        this.pixel(g.xc[i][toplevel], g.yc[i][toplevel]);
+        this.va.color = color;
+        this.line(g.xc[i][botlevel], g.yc[i][botlevel], g.xc[i][toplevel], g.yc[i][toplevel]);
+      }
+    }
+  }
+
   // ---- centre stars (STStars.c): enemies wait and arrive as stars beyond the far rim ---------
   initCStars() {
     this.firstUnused = 0;
     this.stars = [];
     for (let i = 0; i < MAXCENTERSTARS; i++) {
-      const s = { index: [0, 0], direction: [0, 0], ratio: CENTERSTARTRATIO, color: i & 7, state: STAR_AVAILABLE, notify: -1 };
+      const s = { index: [0, 0], direction: [0, 0], ratio: CENTERSTARTRATIO, color: i & 7, state: STAR_AVAILABLE, notify: -1, kind: NOTIFY_FLIPPER };
       for (let d = 0; d < 2; d++) {
         s.index[d] = this.rng.posRandom() % this.grid.starsegs;
         s.direction[d] = ((this.rng.random() & 1) << 1) - 1;
@@ -798,7 +1186,7 @@ export class Game {
           this.stars[i] = this.stars[this.firstUnused];
           this.stars[this.firstUnused] = temp;
           csp = this.stars[i];
-          this.flippers[temp.notify].state = -1 - temp.index[0];
+          this.notifyList(temp.kind)[temp.notify].state = -1 - temp.index[0];
         }
       } else if (availcount-- > 0) {
         csp.color++;
@@ -823,16 +1211,21 @@ export class Game {
     }
   }
 
-  starApproach(flipperIndex, color) {
+  notifyList(kind) { return kind === NOTIFY_TANKER ? this.tankers : this.flippers; }
+
+  // kind and index name the enemy whose state the star will set on arrival (the C passes a pointer).
+  starApproach(kind, index, color) {
+    const enemy = this.notifyList(kind)[index];
     if (this.firstUnused >= this.stars.length) {
-      this.flippers[flipperIndex].state = -(this.rng.posRandom() % (this.grid.numsegs - 1) + 1);
+      enemy.state = -(this.rng.posRandom() % (this.grid.numsegs - 1) + 1);
     } else {
       const s = this.stars[this.firstUnused];
       s.state = STAR_USED;
-      s.notify = flipperIndex;
+      s.notify = index;
+      s.kind = kind;
       s.color = color;
       this.firstUnused++;
-      this.flippers[flipperIndex].state = STAR;
+      enemy.state = STAR;
     }
   }
 
@@ -851,6 +1244,16 @@ export class Game {
     this.lineTo(cx, cy);
   }
 
+  playerHalf(cx, cy, dx, dy, side) {             // PlayerHalf1 (side 1) and PlayerHalf2 (side -1)
+    const x4 = dx >> 2, y4 = dy >> 2, x8 = dx >> 3, y8 = dy >> 3;
+    this.moveTo(cx, cy);
+    this.lineTo(cx + side * ((dx >> 1) + y4), cy + (dy >> 1) - x4);
+    this.lineTo(cx + side * ((dx >> 1) + y8), cy + (dy >> 1) - x8);
+    this.lineTo(cx + side * x8, cy + y8);
+    this.lineTo(cx + side * (x4 - y4), cy + y4 + x4);
+    this.lineTo(cx, cy);
+  }
+
   updateCracks() {
     for (let i = 0; i < this.cracks.length; i++) {
       const cp = this.cracks[i];
@@ -862,6 +1265,8 @@ export class Game {
       let dx = (cp.size * COSINS[cp.rotation]) >> 8, dy = (cp.size * -SINS[cp.rotation]) >> 8;
       this.va.color = cp.color;
       if (cp.partcode === FlipperLeft || cp.partcode === FlipperRight) this.flipperHalf1(cp.x, cp.y, dx, dy);
+      else if (cp.partcode === PlayerLeft) this.playerHalf(cp.x, cp.y, dx, dy, 1);
+      else if (cp.partcode === PlayerRight) this.playerHalf(cp.x, cp.y, dx, dy, -1);
       else if (cp.partcode === FlyingVector) {
         dx >>= 1; dy >>= 1;
         this.line(cp.x - dx, cp.y - dy, cp.x + dx, cp.y + dy);
@@ -880,8 +1285,13 @@ export class Game {
   staticScene() {
     const lines = [];
     if (this.fieldVisible) {
-      const l = fieldLines(this.grid);
+      const g = this.grid, l = fieldLines(g);
       for (let i = 0; i < l.length; i += 4) lines.push(l[i], l[i + 1], l[i + 2], l[i + 3], COLOR_BG2);
+      // Spikes are still lines too, from the far end up to their top, in the first background colour.
+      for (let i = 0; i < g.numsegs; i++) {
+        const top = this.spikers[i].top;
+        if (top < DEPTH) lines.push(g.xc[i][top], g.yc[i][top], g.xc[i][DEPTH], g.yc[i][DEPTH], COLOR_BG1);
+      }
     }
     // DisplayLives: ScoreSegmentScale is 15 on a 640 x 480 screen.
     const S = 15, dx = S + S, sx = (dx * 3) >> 2, y = S + S + 4 + S;
@@ -893,8 +1303,15 @@ export class Game {
       lines,
       score: { value: this.hero.score, x: (S + 7) * 8 + 10, y: S + S + 4, scale: S, color: COLOR_BG1 },
       level: { value: this.level.lvNumber, x: (this.grid.frame.right >> 1) - 7 - 3, y: 7 * 2 + 4, scale: 7, color: COLOR_BG2 },
-      message: this.message ? { text: this.message, x: (this.grid.frame.right - this.message.length * 12) >> 1, y: this.grid.frame.bottom - 2, scale: 3, color: COLOR_BG1 } : null,
+      message: this.messageScene(),
     };
+  }
+
+  // DoZapRecharge (bottom of the screen, scale 3) and DoWatchSpikesMsg (mid-screen, scale 8).
+  messageScene() {
+    if (!this.message) return null;
+    const f = this.grid.frame, big = this.message === 'AVOID SPIKES', scale = big ? 8 : 3;
+    return { text: this.message, x: (f.right - this.message.length * (scale * 3 + 3)) >> 1, y: big ? (f.bottom >> 1) - 2 : f.bottom - 2, scale, color: COLOR_BG1 };
   }
 
   // Everything that decides future behaviour, as plain data (for replay comparison).
@@ -906,7 +1323,10 @@ export class Game {
       shotRotation: this.shotRotation, firstUnused: this.firstUnused, activeFlippers: this.activeFlippers,
       levelComplete: this.levelComplete, levelBonus: this.levelBonus, levelStBonus: this.levelStBonus,
       hero: { ...H, lanestat: H.lanestat.slice(), segmstat: H.segmstat.slice() },
-      level: { number: L.lvNumber, flCount: L.flCount, totalCount: L.totalCount, edgeCount: L.edgeCount, starCount: L.starCount, activeCount: L.activeCount, probIncrease: L.probIncrease, plSuperZaps: L.plSuperZaps },
+      level: { number: L.lvNumber, flCount: L.flCount, totalCount: L.totalCount, edgeCount: L.edgeCount, starCount: L.starCount, activeCount: L.activeCount, probIncrease: L.probIncrease, plSuperZaps: L.plSuperZaps, spStart: L.spStart, tankCounts: L.tk.map((t) => t.count) },
+      tankers: this.tankers.map((t) => ({ ...t })), activeTankers: this.activeTankers, activeTypes: this.activeTypes.slice(),
+      spikers: this.spikers.slice(0, this.grid.numsegs).map((s) => ({ ...s })), spikeRotAngle: this.spikeRotAngle,
+      messageSteps: this.messageSteps, message: this.message, flyField: this.flyField, flySpike: this.flySpike,
       shots: this.shots.map((s) => ({ ...s })),
       flippers: this.flippers.map((f) => ({ ...f })),
       stars: this.stars.map((s) => ({ ...s, index: s.index.slice(), direction: s.direction.slice() })),

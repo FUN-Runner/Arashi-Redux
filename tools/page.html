@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — Classic slice (M1 review build)</title>
+<title>Arashi Redux — Classic slice (M2A review build)</title>
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -16,6 +16,7 @@ canvas{display:block;width:100%;height:100%;background:#000;outline:none;touch-a
 #panel{max-width:34rem;width:100%;background:var(--panel);border:1px solid var(--edge);padding:1.25rem 1.5rem;max-height:100%;overflow:auto}
 h1{font-size:1.25rem;letter-spacing:.12em;text-transform:uppercase;margin:0 0 .5rem;color:var(--accent);font-weight:600}
 p{margin:.5rem 0;color:var(--dim)}
+.hint{font-size:.8rem}
 dl{display:grid;grid-template-columns:auto 1fr;gap:.15rem 1rem;margin:.75rem 0;font-size:.9rem}
 dt{color:var(--ink)}dd{margin:0;color:var(--dim)}
 .row{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:.75rem 0}
@@ -39,22 +40,26 @@ a{color:#8bd5ff}
       <p id="panel-text"></p>
       <div class="row"><button id="primary" type="button">Start</button></div>
       <dl>
-        <dt>Move</dt><dd>Mouse (captured on Start; or hold the left button and drag), wheel, A / D or arrow keys</dd>
+        <dt>Move</dt><dd>Mouse (captured on Start; or hold the left button and drag), wheel, A / D or arrow keys (right = clockwise)</dd>
         <dt>Fire</dt><dd>Left button or Space (hold for repeat fire)</dd>
         <dt>Superzapper</dt><dd>Right button or E (once per level, then one weak zap)</dd>
         <dt>Pause</dt><dd>P, Escape or middle button. Also pauses when the window loses focus.</dd>
       </dl>
       <div class="row">
         <label>Mouse <select id="mouse-mode">
-          <option value="horizontal">Left / right (original default)</option>
-          <option value="rim">Follow the rim (original "relative")</option>
-          <option value="vertical">Up / down</option>
+          <option value="right-clockwise">Rotary: right turns clockwise (original default)</option>
+          <option value="left-clockwise">Rotary: left turns clockwise</option>
+          <option value="up-clockwise">Rotary: up turns clockwise</option>
+          <option value="down-clockwise">Rotary: down turns clockwise</option>
+          <option value="directional">Directional: ship follows the mouse (easier)</option>
         </select></label>
         <label>Sensitivity <select id="sensitivity">
           <option value="2">Very low</option><option value="3">Low</option>
           <option value="4" selected>Medium (original default)</option><option value="7">High</option>
         </select></label>
+        <label><input id="reverse-keys" type="checkbox"> Reverse keys and wheel</label>
       </div>
+      <p class="hint">Rotary control works like an arcade spinner: "clockwise" is leftward along the bottom of the field, where the ship starts. If left and right feel swapped, pick "left turns clockwise" (and tick Reverse for the keys) or use Directional.</p>
       <details>
         <summary>Credits and licences</summary>
         <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
@@ -66,7 +71,7 @@ a{color:#8bd5ff}
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span>M1 review build · not the finished game · no sound yet</span></footer>
+<footer><span id="note"></span><span>M2A review build · not the finished game · no sound yet</span></footer>
 <script>
 __SCRIPT__
 </script>

@@ -42,7 +42,7 @@ s = await waitFor((x) => x.mode === 'running' && x.phase === 'intro' && x.frame 
 ok(!s.overlay, 'panel hidden while running');
 await shot('2-intro');
 s = await waitFor((x) => x.phase === 'play', 'play');
-ok(s.lives === 2 && s.level === 1 && s.note.includes('Flippers only, as in the original'), 'level 1 in play with two spare ships');
+ok(s.lives === 2 && s.level === 1 && s.note.includes('original enemy roster'), 'level 1 in play with two spare ships');
 ok(await lit() > 3000, 'field is drawn');
 const capture = s.locked;
 
@@ -130,9 +130,19 @@ if (s.zaps === 1) {
 
 // Options take effect in the running game.
 await page.keyboard.press('KeyP');
-await page.selectOption('#mouse-mode', 'rim'); await page.selectOption('#sensitivity', '7');
+await page.selectOption('#mouse-mode', 'directional'); await page.selectOption('#sensitivity', '7');
 ok(await page.evaluate(() => { const o = window.__arashi.game.options; return o.absMove === false && o.sensitivity === 7; }), 'mouse mode and sensitivity reach the game');
-await page.selectOption('#mouse-mode', 'horizontal'); await page.selectOption('#sensitivity', '4');
+await page.selectOption('#mouse-mode', 'left-clockwise'); await page.locator('#reverse-keys').check();
+ok(await page.evaluate(() => { const a = window.__arashi; return a.game.options.absMove === true && a.game.options.rotationType === 1 && a.input.reverseKeys === true; }), 'rotary direction and reversed keys reach the game');
+ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.controls.v1')).mouseMode === 'left-clockwise'), 'control choices are remembered');
+await page.click('#primary');
+await waitFor((x) => x.mode === 'running' && x.phase === 'play' && x.heroState === 0, 'resume with reversed keys', 20000);
+const beforeReverse = (await state()).rawpos;
+await page.keyboard.down('KeyD'); await page.waitForTimeout(260); await page.keyboard.up('KeyD');
+const afterReverse = (await state()).rawpos;
+ok(afterReverse !== beforeReverse && ((beforeReverse - afterReverse + 128) % 128) < 64, 'with Reverse ticked, D turns counter-clockwise (' + beforeReverse + ' to ' + afterReverse + ')');
+await page.keyboard.press('KeyP');
+await page.selectOption('#mouse-mode', 'right-clockwise'); await page.locator('#reverse-keys').uncheck(); await page.selectOption('#sensitivity', '4');
 await page.click('#primary');
 await waitFor((x) => x.mode === 'running', 'resume after options');
 
@@ -172,6 +182,54 @@ s = await waitFor((x) => x.mode === 'running' && x.phase === 'intro', 'new game'
 ok(s.score === 0 && s.lives === 3 && s.level === 1, 'Play again starts a fresh game');
 await waitFor((x) => x.frame > 3, 'first steps of the new game');
 ok(await page.evaluate(() => window.__arashi.replay.steps.length > 0 && window.__arashi.replay.seed === 12345), 'input log is being recorded');
+
+// Levels with Tankers, Spikers and spikes: start on level 5 and let a pilot inside the page fly
+// it through the real input layer, loop and renderer.
+await page.goto(url + '&level=5');
+await page.click('#primary');
+s = await waitFor((x) => x.phase === 'play' && x.level === 5, 'level 5 in play', 20000);
+ok(/Level 5/.test(s.note) && /original enemy roster/.test(s.note), 'level 5 has its whole roster');
+ok(await page.evaluate(() => { const g = window.__arashi.game; return g.spikers.slice(0, g.grid.numsegs).every((sp) => sp.top === 104) && g.level.tk[0].count === 2 && g.level.spProb === 62; }), 'spikes laid at depth 104, two Tankers owed, Spikers enabled');
+await page.evaluate(() => {
+  const a = window.__arashi, seen = window.__seen = { tankers: 0, spikers: 0, plasma: 0, message: 0, phases: [] };
+  a.game.hero.lives = 5;
+  a.input.mouseDown(0);                                       // hold fire
+  window.__pilot = setInterval(() => {
+    const g = a.game, n = g.grid.numsegs, H = g.hero;
+    if (a.mode !== 'running') return;
+    if (seen.phases[seen.phases.length - 1] !== g.phase + g.level.lvNumber) seen.phases.push(g.phase + g.level.lvNumber);
+    seen.tankers = Math.max(seen.tankers, g.activeTankers);
+    seen.spikers = Math.max(seen.spikers, g.spikers.slice(0, n).filter((sp) => sp.direction).length);
+    seen.plasma = Math.max(seen.plasma, g.spikers.slice(0, n).filter((sp) => (sp.plasmaF >> 16) <= 120).length);
+    if (g.phase === 'spikemsg' && g.message) seen.message++;
+    let target = null, best = Infinity;
+    if (g.phase === 'play') {
+      for (const f of g.flippers) if (f.state === 2 && f.levelF < best) { best = f.levelF; target = f.lane; }
+      for (const t of g.tankers) if (t.state === 2 && t.levelF < best) { best = t.levelF; target = t.lane; }
+    } else if (g.phase === 'fly' || g.phase === 'spikemsg') {
+      best = -1;
+      for (let i = 0; i < n; i++) if (g.spikers[i].top > best) { best = g.spikers[i].top; target = i; }
+    }
+    a.input.keyUp('KeyA'); a.input.keyUp('KeyD');
+    if (target !== null) { let d = target - H.lane; if (d > n / 2) d -= n; if (d < -n / 2) d += n; if (d > 0) a.input.keyDown('KeyD'); else if (d < 0) a.input.keyDown('KeyA'); }
+  }, 25);
+});
+await page.waitForFunction(() => window.__seen.tankers > 0 || window.__arashi.game.level.lvNumber > 5, null, { timeout: 60000 });
+await shot('8-level5-tanker');
+await page.waitForFunction(() => window.__seen.spikers > 0 || window.__arashi.game.level.lvNumber > 5, null, { timeout: 60000 });
+await shot('9-level5-spiker');
+s = await waitFor((x) => x.phase === 'spikemsg' || x.mode === 'over', 'spike warning', 120000);
+ok(s.phase === 'spikemsg', 'the "Avoid Spikes" warning comes before the ride on level 5');
+await page.waitForTimeout(700);
+await shot('10-avoid-spikes');
+s = await waitFor((x) => (x.level === 6 && x.phase === 'play') || x.mode === 'over', 'level 6', 60000);
+const seen = await page.evaluate(() => { clearInterval(window.__pilot); window.__arashi.input.clear(); return window.__seen; });
+ok(s.level === 6 && s.mode === 'running', 'level 5 cleared and ridden through to level 6');
+ok(seen.tankers > 0, 'a Tanker was on the field');
+ok(seen.spikers > 0 && seen.plasma > 0, 'Spikers and plasma were on the field');
+ok(seen.message > 0 && seen.phases.includes('fly5'), 'warning shown, then the ride');
+ok(await page.evaluate(() => window.__arashi.game.spikers.slice(0, 15).every((sp) => sp.top === 96)), 'level 6 lays its own spikes at depth 96');
+await shot('11-level6');
 
 const version = browser.version();
 await browser.close();

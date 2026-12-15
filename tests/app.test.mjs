@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { InputState, StepClock, packInput, unpackInput } from '../src/app/input.mjs';
+import { InputState, StepClock, packInput, unpackInput, MOUSE_MODES } from '../src/app/input.mjs';
 import { STEP_MS } from '../src/core/game.mjs';
 import { render, viewport } from '../src/render/canvas.mjs';
 import { numberLines, textLines, digitLines, DIGITS_7, CHARACTERS_14 } from '../src/render/segments.mjs';
@@ -33,6 +33,21 @@ test('input: the zap key fires once per press, and clear() drops everything held
   s.keyDown('ArrowLeft'); s.keyDown('Space'); s.mouseDown(0); s.mouseDown(2); s.mouseMove(40, 9); s.wheelNotches(2);
   s.clear();
   assert.deepEqual(s.take(), input(), 'nothing survives a pause');
+});
+
+test('input: the five mouse settings of the original, and reversed keys and wheel', () => {
+  assert.deepEqual(MOUSE_MODES['right-clockwise'], { absMove: true, rotationType: 0 });
+  assert.deepEqual(Object.values(MOUSE_MODES).filter((m) => m.absMove).map((m) => m.rotationType), [0, 1, 2, 3]);
+  assert.equal(MOUSE_MODES.directional.absMove, false);
+  const s = new InputState();
+  s.keyDown('ArrowRight'); s.wheelNotches(1); s.mouseMove(10, 0);
+  assert.deepEqual([s.take().right, s.take().left], [true, false]);
+  s.reverseKeys = true;
+  s.wheelNotches(1); s.mouseMove(10, 0);
+  const r = s.take();
+  assert.deepEqual([r.right, r.left, r.wheel, r.mx], [false, true, -8, 10], 'keys and wheel swap; the mouse is set by its own option');
+  s.keyUp('ArrowRight'); s.keyDown('KeyA');
+  assert.deepEqual([s.take().right, s.take().left], [true, false]);
 });
 
 test('clock: steps at the original rate, never simulates paused time, drops a backlog', () => {
