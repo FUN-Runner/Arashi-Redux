@@ -1,0 +1,918 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Classic simulation for the M1 slice: player, shots, Flippers, centre stars, debris, level flow.
+// Translated from the original Macintosh sources of Arashi 1.1.1 (STPlayer.c, STShots.c,
+// STFlipper.c, STStars.c, STCrack.c, Shapes.c, STFlyThru.c, GameLoop.c, STInterface.c, VAExplode.c),
+// Copyright (c) 1989-1994 Juri Munkki and the Project STORM team, MIT licence
+// (research/ARASHI-LICENSE.txt). Function names follow the C so each rule can be traced.
+//
+// One call of step() is one original animation step (VAStep): 3 system ticks, about 1/20 s.
+// The simulation never looks at the clock and draws nothing itself: each step fills a display
+// list that a renderer may show. Differences from the original are listed in docs/M1_FIDELITY.md.
+import { ANGLES, DEPTH, ZOOMDEPTH, STARDIVISION, FIELDSTART, FIELDADVANCE, STARTDEPTH, SINS, COSINS, createGrid, fieldRideLines, fieldLines } from './grid.mjs';
+import { VARandomGenerator } from './rng.mjs';
+import { createLevelScript, loadLevel } from './level.mjs';
+
+export const MAXSHOTS = 9;
+export const MAXFLIPPERS = 20;
+export const MAXCRACKS = 60;
+export const MAXCENTERSTARS = 10;
+export const NUMEXPLOSIONS = 30;
+export const FREE_LIFE_SCORE = 20000;
+export const MAXLIVES = 5;
+export const STEP_TICKS = 3;                 // VA.FrameSpeed
+export const TICKS_PER_SECOND = 60.15;       // Macintosh system tick rate
+export const STEP_MS = 1000 * STEP_TICKS / TICKS_PER_SECOND;
+
+const DROPSPEED = 5;
+const POSTMORTEMTIMER = 60;
+const ARRIVALSPEED = 8;
+const CENTERSTARTRATIO = 96;
+const HERO_SHIFTS = [1, 2, 3, 4, 4, 5, 6, 7];
+
+export const HeroPlaying = 0, HeroFlying = 1, HeroDropping = 2, HeroCracking = 3,
+  HeroDisintegrating = 4, HeroPostMortem = 5, HeroDead = 6;
+export const FlipMask = 1;
+const STAR = 0, INACTIVE = 1, ACTIVE = 2;                    // Flipper states; negative = star arrived
+const STAR_AVAILABLE = 0, STAR_USED = 1, STAR_UNAVAILABLE = 2;
+const FlipperLeft = 0, FlipperRight = 1, FlyingVector = 5;   // debris kinds (STCrack.h)
+const STBonusGivenMask = 0x0010, ShowSuperZapMsgMask = 0x0020, FLAGSMASK = 0x7fff;
+
+// Colour numbers in the display list: 0-6 are the animated colours, 7-9 the three
+// background colours of the level's colour table (BG1, BG2, black).
+export const COLOR_BG1 = 7, COLOR_BG2 = 8;
+
+export const DEFAULT_OPTIONS = {
+  absMove: true,        // PlayOptions.absMoveFlag: one mouse axis; false = follow the rim
+  rotationType: 0,      // 0 right, 1 left, 2 up, 3 down is clockwise
+  sensitivity: 4,       // PlayOptions.mouseSensitivity: 2, 3, 4 or 7 (shipped default 4)
+};
+
+export function emptyInput() {
+  return { mx: 0, my: 0, wheel: 0, left: false, right: false, fire: false, button: false, buttonDown: false, zap: false };
+}
+
+export class Game {
+  constructor(data, { seed = 1, startLevel = 1, options = {} } = {}) {
+    this.data = data;
+    this.options = { ...DEFAULT_OPTIONS, ...options };
+    this.rng = new VARandomGenerator(seed);
+    this.script = createLevelScript(data);
+    this.frameCounter = 0;
+    this.va = { color: 0, x: 0, y: 0 };
+    this.dl = { lines: [], spots: [], pixels: [] };
+    this.events = [];
+    this.shotRotation = 0;
+    this.cumulativerr = 0;
+    this.explosions = [];
+    this.hero = {
+      state: HeroPlaying, timer: 0, endtimer: 0, rawpos: 0, lane: 0, oldlane: 0, shifter: 0,
+      flydepth: 0, dropdepth: 0, pendingshot: 0, couldshoot: 0, superzapping: 0,
+      lanestat: new Array(33).fill(0), segmstat: new Array(34).fill(0),
+      lives: 2, score: 0, freeLives: FREE_LIFE_SCORE, flags: 0,   // ZeroScore
+    };
+    this.shots = [];
+    this.flippers = [];
+    for (let i = 0; i < MAXFLIPPERS; i++) this.flippers.push({ state: INACTIVE, lane: 0, levelF: 0, vertex: 0, mirror: 0, rotation: 0, direction: 0 });
+    this.activeFlippers = 0;
+    this.stars = [];
+    this.firstUnused = 0;
+    this.cracks = [];
+    this.level = { lvNext: startLevel };
+    this.levelComplete = false;
+    this.levelBonus = 0;
+    this.levelStBonus = 0;
+    this.fieldVisible = false;
+    this.fieldDistance = 0;
+    this.flyField = 6;
+    this.message = '';
+    this.beginLevel();
+  }
+
+  // ---- display list -------------------------------------------------------------------------
+  // Animated drawing uses a 3-bit colour field in which 7 means "nothing", so colour 7 is invisible.
+  moveTo(x, y) { this.va.x = x; this.va.y = y; }
+  lineTo(x, y) { if (this.va.color !== 7) this.dl.lines.push(this.va.x, this.va.y, x, y, this.va.color); this.va.x = x; this.va.y = y; }
+  line(x1, y1, x2, y2) { if (this.va.color !== 7) this.dl.lines.push(x1, y1, x2, y2, this.va.color); }
+  spot(x, y) { if (this.va.color !== 7) this.dl.spots.push(x, y, this.va.color); }
+  pixel(x, y) {
+    const f = this.grid.frame;
+    if (this.va.color !== 7 && x >= f.left && x < f.right && y >= f.top && y < f.bottom) this.dl.pixels.push(x, y, this.va.color);
+  }
+  sound(name) { this.events.push(name); }
+
+  // ---- colours (VAColor.c, VAStarfield.c OpenStars, STFlyThru.c MapFlyColors) ------------------
+  clot(id) { return this.data.palettes[id].slice(0, 10).map((c) => c.slice()); }
+  levelClot() { return this.clot(this.level.lvColor); }
+  starColors() {
+    // Alternate grey table for the "invisible" colour 5 levels.
+    const colors = this.clot(this.level.lvColor !== 5 ? this.level.lvColor : this.level.lvColor + 128);
+    for (let i = 0; i < 7; i++) colors[i] = colors[8].map((c) => Math.trunc(c * (7 - i) / 7));
+    return colors;
+  }
+
+  // ---- level flow (GameLoop.c) ----------------------------------------------------------------
+  beginLevel() {
+    const H = this.hero;
+    this.addLife();
+    if (this.levelComplete) {
+      if (!(H.flags & STBonusGivenMask)) {
+        H.flags |= ShowSuperZapMsgMask + STBonusGivenMask;
+        this.increaseScore(this.levelStBonus);
+      }
+      H.flags |= ShowSuperZapMsgMask;
+      this.increaseScore(this.levelBonus);
+    } else {
+      H.flags &= FLAGSMASK - ShowSuperZapMsgMask;
+    }
+    this.levelComplete = false;
+    this.levelBonus = 0;
+    this.levelStBonus = 0;
+    this.level = loadLevel(this.script, this.level.lvNext);                // STLoadLevel
+    this.grid = createGrid(this.data.shapes[this.level.lvField]);          // CreateFit
+    this.colors = this.starColors();
+    this.message = H.flags & ShowSuperZapMsgMask ? 'SUPERZAPPER RECHARGE' : '';
+    this.fieldVisible = false;
+    this.fieldDistance = FIELDSTART;
+    this.phase = 'intro';
+    this.introStage = 0;
+  }
+
+  stepIntro() {
+    // MakeSpots: the field rides in from FIELDSTART, FIELDADVANCE closer per step.
+    if (this.introStage === 0) {
+      this.fieldRide(-FIELDADVANCE);
+      if (this.fieldDistance === 0) this.introStage = 1;
+    } else if (this.introStage === 1) {
+      this.fieldRide(-FIELDADVANCE);
+      this.introStage = 2;
+    } else {
+      this.fieldVisible = true;
+      this.colors = this.levelClot();
+      this.message = '';
+      this.removeLife();
+      this.stInitialize();
+      this.phase = 'play';
+    }
+  }
+
+  fieldRide(advance) {
+    let color = this.fieldDistance < STARTDEPTH * 2 ? 0 : Math.trunc((this.fieldDistance - STARTDEPTH) * 7 / (FIELDSTART - STARTDEPTH - 1));
+    if (color > 6) color = 6;
+    this.va.color = color;
+    const l = fieldRideLines(this.grid, this.fieldDistance);
+    for (let i = 0; i < l.length; i += 4) this.line(l[i], l[i + 1], l[i + 2], l[i + 3]);
+    this.fieldDistance += advance;
+    if (this.fieldDistance < 0) this.fieldDistance = 0;
+  }
+
+  stInitialize() {
+    this.initCStars();
+    this.shots.length = 0;
+    this.initPlayer();
+    for (const f of this.flippers) f.state = INACTIVE;
+    this.activeFlippers = 0;
+    this.cracks.length = 0;
+  }
+
+  // One original animation step. input: see emptyInput().
+  step(input = emptyInput()) {
+    this.dl = { lines: [], spots: [], pixels: [] };
+    this.events = [];
+    const H = this.hero, L = this.level;
+    switch (this.phase) {
+      case 'intro':
+        this.stepIntro();
+        break;
+      case 'play':
+        L.probIncrease = L.activeCount < L.boredomCount ? L.boredProb : 0;
+        L.activeCount = 0;
+        this.stUpdate(input);
+        if (H.state === HeroPlaying && L.edgeCount === L.totalCount) {
+          H.endtimer--;
+          if (H.endtimer <= 0) {
+            H.state = HeroFlying;
+            H.flydepth = 0;
+            this.levelComplete = true;
+            this.levelStBonus = L.lvStBonus;
+            this.levelBonus = L.lvBonus;
+          }
+        }
+        if (H.state === HeroFlying) this.beginFlyThru();
+        else if (H.state === HeroDead) this.afterDeath();
+        break;
+      case 'fly':
+        this.stepFlyThru(input);
+        break;
+      case 'flyout':
+        this.stepFlyOut();
+        break;
+      default:
+        break;
+    }
+    this.vaStep();
+  }
+
+  // VAStep: explosions advance once per step.
+  vaStep() {
+    this.frameCounter++;
+    for (let n = 0; n < this.explosions.length; n++) {
+      const e = this.explosions[n], frames = this.data.explosions[e.size], frame = frames[e.frame];
+      this.va.color = e.color;
+      for (let i = 0; i < frame.length; i += 2) this.pixel(e.x + frame[i], e.y + frame[i + 1]);
+      e.frame++;
+      if (e.frame >= frames.length) {
+        this.explosions[n] = this.explosions[this.explosions.length - 1];
+        this.explosions.pop();
+        n--;
+      }
+    }
+  }
+
+  afterDeath() {
+    if (this.hero.lives > 0) {
+      // Next ship on the same level: enemies still owed stay owed, the field is not reloaded.
+      this.removeLife();
+      this.stInitialize();
+    } else {
+      // STFlyOutLoop
+      this.colors = this.starColors();
+      this.level.totalCount = 0;
+      this.level.flCount = 0;
+      this.fieldDistance = 0;
+      this.phase = 'flyout';
+    }
+  }
+
+  stepFlyOut() {
+    if (this.fieldDistance === 1) this.fieldVisible = false;
+    this.fieldRide(1 + (this.fieldDistance >> 2));
+    if (this.fieldDistance >= (DEPTH << 5)) this.phase = 'over';
+  }
+
+  beginFlyThru() {
+    // MapFlyColors: the first two animated colours not used by shots become the field and spike
+    // colours for the ride. Whatever else is drawn in them changes colour too, as in the original.
+    const L = this.level;
+    let colorbits = 0;
+    for (let i = 0; i < 5; i++) colorbits |= 1 << L.shColor[i];
+    let spikeColor = 5;
+    this.flyField = 6;
+    for (let i = 0; i < 6; i++) if ((colorbits & (1 << i)) === 0) { this.flyField = i; colorbits |= 1 << i; break; }
+    for (let i = 0; i < 6; i++) if ((colorbits & (1 << i)) === 0) { spikeColor = i; colorbits |= 1 << i; break; }
+    const colors = this.clot(L.lvColor === 5 ? L.lvColor + 128 : L.lvColor);
+    colors[spikeColor] = colors[7].slice();
+    colors[this.flyField] = colors[8].slice();
+    this.colors = colors;
+    L.totalCount = 0;
+    L.flCount = 0;
+    this.sound('FlyThru');
+    this.phase = 'fly';
+  }
+
+  stepFlyThru(input) {
+    const H = this.hero;
+    if (H.flydepth === 2) this.fieldVisible = false;   // erased after the first ride frame was shown
+    if (H.flydepth < DEPTH) this.updateShots();
+    this.flyGrid();
+    if (H.flydepth < DEPTH) this.updatePlayer(input);
+    this.updateCracks();
+    H.flydepth += 2;
+    if (H.flydepth >= DEPTH - ZOOMDEPTH) this.beginLevel();
+  }
+
+  flyGrid() {
+    const H = this.hero, g = this.grid, L = this.level;
+    const depper = DEPTH - H.flydepth;
+    let upper = Math.trunc((depper - DEPTH) / 3);
+    if (upper < ZOOMDEPTH) upper = ZOOMDEPTH;
+    let j = g.numsegs;
+    if (g.wraps) j--;
+    for (let i = j; i >= 0; i--) {
+      if (H.lane === i || H.lane + 1 === i) this.va.color = L.shColor[0];
+      else if (i === 0 && g.wraps && H.lane === g.numsegs - 1) this.va.color = L.shColor[0];
+      else this.va.color = this.flyField;
+      this.line(g.x[i][upper], g.y[i][upper], g.x[i][depper], g.y[i][depper]);
+    }
+    this.va.color = this.flyField;
+    for (const d of [upper, depper]) {
+      this.moveTo(g.x[g.numsegs][d], g.y[g.numsegs][d]);
+      for (let i = j; i >= 0; i--) this.lineTo(g.x[i][d], g.y[i][d]);
+    }
+  }
+
+  // STUpdate
+  stUpdate(input) {
+    const L = this.level;
+    this.updateCStars();
+    L.edgeCount = 0;
+    L.starCount = 0;
+    this.updatePlayer(input);
+    this.updateFlippers();
+    this.updateShots();
+    this.updateCracks();
+  }
+
+  // ---- score and lives (STPlayer.c) -----------------------------------------------------------
+  addLife() { this.hero.lives++; }
+  removeLife() { this.hero.lives--; }
+
+  increaseScore(points) {
+    const H = this.hero;
+    H.score += points;
+    if (H.score > H.freeLives) {
+      if (H.lives < MAXLIVES || (H.lives <= MAXLIVES && H.state === HeroFlying)) {
+        if (H.flags & 0x0010) {
+          this.sound('ZZFreeLife');
+          H.flags |= 0x0001;                 // start the colour flash
+        }
+        this.addLife();
+      }
+      H.freeLives = H.score - (H.score % FREE_LIFE_SCORE) + FREE_LIFE_SCORE;
+    }
+  }
+
+  // ---- player (STPlayer.c, Shapes.c) ----------------------------------------------------------
+  initPlayer() {
+    const H = this.hero;
+    this.cumulativerr = 0;
+    H.flydepth = 0;
+    H.dropdepth = 0;
+    H.state = HeroPlaying;
+    H.timer = 0;
+    H.lanestat.fill(0);
+    H.segmstat.fill(0);
+    H.endtimer = this.level.endTimer;
+  }
+
+  nukePlayer() {
+    const H = this.hero, g = this.grid, d = H.dropdepth;
+    this.va.color = this.level.shColor[0];
+    this.blowUpPlayer(g.x[H.lane][d], g.y[H.lane][d], g.x[H.lane + 1][d] - g.x[H.lane][d], g.y[H.lane + 1][d] - g.y[H.lane][d], H.shifter);
+  }
+
+  playerCapture(status) {
+    const H = this.hero;
+    if (status & FlipMask) {
+      H.state = HeroDropping;
+      this.sound('FallYell');
+    }
+    this.cumulativerr = 0;
+  }
+
+  wannaShoot(enable, input) {
+    const H = this.hero;
+    if (enable) {
+      H.couldshoot = -1;
+      if (input.button || H.pendingshot) {
+        if (this.addShot(H.lane)) this.sound('PhazerIn');
+        H.pendingshot = 0;
+      }
+    } else {
+      H.couldshoot = 0;
+      H.pendingshot = input.buttonDown ? 1 : 0;
+    }
+  }
+
+  updatePlayer(input) {
+    const H = this.hero, g = this.grid, L = this.level, O = this.options;
+    const steps = g.numsegs * 8, SENSITIVITY = O.sensitivity;
+    let delta, shootenable = false, drawPlayerFlag;
+
+    if (O.absMove) {
+      if (O.rotationType < 2) delta = input.mx; else delta = -input.my;
+      if (O.rotationType & 1) delta = -delta;
+      delta = ((delta * SENSITIVITY) >> 3) + this.cumulativerr;
+    } else {
+      let lane1 = H.lane - 1, lane2 = H.lane + 2;
+      if (g.wraps) {
+        if (lane1 < 0) lane1 += g.numsegs;
+        if (lane2 > g.numsegs) lane2 -= g.numsegs;
+      } else {
+        if (lane1 < 0) lane1 = 0;
+        if (lane2 > g.numsegs) lane2 = g.numsegs;
+      }
+      const hort = (g.x[lane2][0] - g.x[lane1][0]) * input.mx;
+      const vort = (g.y[lane2][0] - g.y[lane1][0]) * input.my;
+      delta = (input.mx < 0 ? input.mx : -input.mx) + (input.my < 0 ? input.my : -input.my);
+      if (hort + vort > 0) delta = -delta;
+      delta = (delta * SENSITIVITY) >> 3;
+    }
+    // Browser addition: the wheel moves in whole substeps, before the per-step cap.
+    delta += input.wheel;
+
+    if (input.right) delta = SENSITIVITY;
+    else if (input.left) delta = -SENSITIVITY;
+    if (input.fire) H.pendingshot = 1;
+
+    if (H.state === HeroFlying || H.state === HeroPlaying) {
+      this.cumulativerr = delta;
+      if (delta > L.plMaxMove) delta = L.plMaxMove;
+      if (delta < -L.plMaxMove) delta = -L.plMaxMove;
+      this.cumulativerr -= delta;
+      H.rawpos += delta;
+      if (H.rawpos < 0) {
+        if (g.wraps) { while (H.rawpos < 0) H.rawpos += steps; } else H.rawpos = 0;
+      } else if (H.rawpos >= steps) {
+        if (g.wraps) { while (H.rawpos >= steps) H.rawpos -= steps; } else H.rawpos = steps - 1;
+      }
+      H.shifter = HERO_SHIFTS[H.rawpos & 7];
+      H.lane = H.rawpos >> 3;
+      shootenable = H.oldlane !== H.lane || (this.frameCounter & 1) === 1;
+      if (H.lanestat[H.oldlane]) {
+        H.lane = H.oldlane;
+        this.playerCapture(H.lanestat[H.oldlane]);
+      }
+    }
+
+    switch (H.state) {
+      case HeroDropping:
+        H.dropdepth += (H.dropdepth >> 3) + DROPSPEED;
+        if (H.dropdepth >= DEPTH) {
+          H.state = HeroPostMortem;
+          H.timer = POSTMORTEMTIMER;
+          H.dropdepth = DEPTH;
+          this.nukePlayer();
+          this.sound('Blow');
+        }
+        drawPlayerFlag = true;
+        break;
+      case HeroPostMortem:
+        drawPlayerFlag = false;
+        H.timer--;
+        if (H.timer <= 0) H.state = HeroDead;
+        break;
+      default:
+        drawPlayerFlag = true;
+        break;
+    }
+
+    if (H.oldlane !== H.lane) {
+      this.sound('Bonk');
+      const i = delta > 0 ? 1 : -1, j = delta > 0 ? 1 : 0;
+      while (H.oldlane !== H.lane) {
+        if (H.segmstat[H.oldlane + j] || H.lanestat[H.oldlane]) {
+          if (H.segmstat[H.oldlane + j]) {
+            H.lane = H.oldlane + j;
+            this.playerCapture(H.segmstat[H.lane]);
+          }
+          H.lane = H.oldlane;
+          if (H.lanestat[H.oldlane]) this.playerCapture(H.lanestat[H.oldlane]);
+        } else {
+          H.oldlane += i;
+          if (H.oldlane < 0) H.oldlane = g.numsegs - 1;
+          else if (H.oldlane >= g.numsegs) H.oldlane = 0;
+        }
+      }
+    }
+
+    if (drawPlayerFlag) {
+      const d = H.dropdepth;
+      this.va.color = L.shColor[0];
+      this.drawPlayer(g.x[H.lane][d], g.y[H.lane][d], g.x[H.lane + 1][d] - g.x[H.lane][d], g.y[H.lane + 1][d] - g.y[H.lane][d], H.shifter);
+      if (H.flydepth === 0) {
+        this.line(g.x[H.lane][d], g.y[H.lane][d], g.x[H.lane][DEPTH], g.y[H.lane][DEPTH]);
+        this.line(g.x[H.lane + 1][d], g.y[H.lane + 1][d], g.x[H.lane + 1][DEPTH], g.y[H.lane + 1][DEPTH]);
+      }
+    }
+
+    // Colour flashes: one step of white field after a superzap; a run through the colour
+    // tables after a free ship (low four flag bits count the steps).
+    if ((H.superzapping === 1 || (H.flags & 0x000f)) && H.state !== HeroFlying) {
+      if (!(H.flags & 0x000f) || (H.flags & 0x000c) === 0x000c) {
+        this.colors = this.levelClot();
+        H.flags &= 0x7ff0;
+      } else {
+        this.colors = this.clot((H.flags & 0x000f) % 6 + 1);
+        H.flags++;
+      }
+    }
+
+    if (H.state === HeroPlaying) {
+      H.superzapping = 0;
+      if (input.zap) {
+        if (L.plSuperZaps > 0) {
+          L.plSuperZaps--;
+          H.superzapping = 1;                // every enemy that tests for a hit this step dies
+          this.sound('ZZSuperZap');
+          this.colors[8] = [65535, 65535, 65535];
+        } else if (L.plSuperZaps === 0) {
+          L.plSuperZaps--;
+          H.superzapping = 2;                // second use: a single enemy
+        }
+      }
+    }
+    if (H.state === HeroPlaying || H.state === HeroFlying) this.wannaShoot(shootenable, input);
+
+    for (let i = 0; i < g.numsegs; i++) { H.lanestat[i] = 0; H.segmstat[i] = 0; }
+    H.segmstat[g.numsegs] = 0;
+  }
+
+  // The ship. slant is the 1..7 twist that follows the substep inside the lane.
+  playerOutline(cx, cy, dx, dy, slant) {
+    if (slant < 1) slant = 1;
+    if (slant > 7) slant = 7;
+    const x1 = cx + dx, y1 = cy + dy, x4 = dx >> 2, y4 = dy >> 2, x8 = dx >> 3, y8 = dy >> 3;
+    const dxs = dx * slant, dys = dy * slant, p = [cx, cy];
+    let x2 = (dxs >> 3) + y4, y2 = (dys >> 3) - x4;
+    p.push(cx + x2, cy + y2, x1, y1);
+    x2 = -(dxs >> 4) - y4; y2 = -(dys >> 4) + x4;
+    p.push(x1 + x2, y1 + y2, x1 - x8, y1 - y8);
+    x2 = (dxs >> 3) + y8; y2 = (dys >> 3) - x8;
+    p.push(cx + x2, cy + y2, cx + x8, cy + y8);
+    x2 = (((8 - slant) * dx) >> 4) - y4; y2 = (((8 - slant) * dy) >> 4) + x4;
+    p.push(cx + x2, cy + y2, cx, cy);
+    return p;
+  }
+
+  drawPlayer(cx, cy, dx, dy, slant) {
+    const p = this.playerOutline(cx, cy, dx, dy, slant);
+    this.moveTo(p[0], p[1]);
+    for (let i = 2; i < p.length; i += 2) this.lineTo(p[i], p[i + 1]);
+  }
+
+  blowUpPlayer(cx, cy, dx, dy, slant) {
+    const p = this.playerOutline(cx, cy, dx, dy, slant);
+    const blow = { cx: (cx + cx + dx) >> 1, cy: (cy + cy + dy) >> 1, rotSpeed: 1, size: 40 };
+    this.moveTo(p[0], p[1]);
+    for (let i = 2; i < p.length; i += 2) {          // BlowUpHalfLine: each edge leaves as two halves
+      this.blowUpLine((p[i] + this.va.x) >> 1, (p[i + 1] + this.va.y) >> 1, blow);
+      this.blowUpLine(p[i], p[i + 1], blow);
+    }
+  }
+
+  blowUpLine(x, y, blow) {
+    let dh = x - this.va.x, dv = y - this.va.y;
+    const unitsize = Math.floor(Math.sqrt(dh * dh + dv * dv));           // FracSqrt(...) >> 15
+    let angle = Math.trunc(Math.atan2(-dv, dh) * ANGLES / (2 * Math.PI)); // FixATan2
+    angle = (ANGLES + angle) % ANGLES;
+    dh = x - blow.cx - (dh >> 1);
+    dv = y - blow.cy - (dv >> 1);
+    this.addCrack((this.va.x + x) >> 1, (this.va.y + y) >> 1, dh, dv, this.va.color, unitsize, FlyingVector, angle, blow.rotSpeed, blow.size);
+    blow.rotSpeed = -blow.rotSpeed;
+    this.moveTo(x, y);
+  }
+
+  // DrawStaticPlayer: the spare-ship symbol of the lives display.
+  static staticPlayerOutline(cx, cy, dx, dy) {
+    const x1 = cx + dx, y1 = cy + dy, x4 = dx >> 2, y4 = dy >> 2, x8 = dx >> 3, y8 = dy >> 3, p = [cx, cy];
+    let x2 = (dx >> 1) + y4, y2 = (dy >> 1) - x4;
+    p.push(cx + x2, cy + y2, x1, y1);
+    x2 = -(dx >> 2) - y4; y2 = -(dy >> 2) + x4;
+    p.push(x1 + x2, y1 + y2, x1 - x8, y1 - y8);
+    x2 = (dx >> 1) + y8; y2 = (dy >> 1) - x8;
+    p.push(cx + x2, cy + y2, cx + x8, cy + y8);
+    x2 = (dx >> 2) - y4; y2 = (dy >> 2) + x4;
+    p.push(cx + x2, cy + y2, cx, cy);
+    return p;
+  }
+
+  // ---- shots (STShots.c) ----------------------------------------------------------------------
+  addShot(lane) {
+    if (this.shots.length < MAXSHOTS) { this.shots.push({ lane, level: 0 }); return -1; }
+    return 0;
+  }
+
+  explodeShot(lane, level) {
+    if (this.explosions.length < NUMEXPLOSIONS) {
+      this.explosions.push({ x: this.grid.xc[lane][level], y: this.grid.yc[lane][level], size: 3 - Math.trunc((level << 2) / (DEPTH + 1)), color: this.va.color, frame: 0 });
+    }
+  }
+
+  drawShot(lane, level) {
+    const g = this.grid, c = this.level.shColor;
+    this.shotRotation += 7;
+    if (this.shotRotation >= ANGLES) this.shotRotation -= ANGLES;
+    const dx = ((g.unitlen[level] >> 3) * COSINS[this.shotRotation]) >> 8;
+    const dy = ((g.unitlen[level] >> 3) * SINS[this.shotRotation]) >> 8;
+    const x = g.xc[lane][level], y = g.yc[lane][level];
+    this.va.color = c[4]; this.spot(x + dx, y + dy);
+    if (level < DEPTH / 3) {
+      this.va.color = c[3]; this.spot(x - dx, y - dy);
+      this.va.color = c[2]; this.spot(x + dy, y - dx);
+      this.va.color = c[1]; this.spot(x - dy, y + dx);
+    }
+    this.va.color = c[0]; this.spot(x, y);
+  }
+
+  // Returns -2 when a superzap is in force, -1 when a shot was within reach, else 0.
+  shotHitTest(lane, level) {
+    const H = this.hero;
+    if (H.superzapping) {
+      if (H.superzapping === 2) H.superzapping = 0;
+      return -2;
+    }
+    for (let i = 0; i < this.shots.length; i++) {
+      const sp = this.shots[i];
+      if (sp.lane === lane && level <= sp.level && level + 4 >= sp.level) {
+        this.explodeShot(lane, level);
+        this.shots[i] = this.shots[this.shots.length - 1];
+        this.shots.pop();
+        return -1;
+      }
+    }
+    return 0;
+  }
+
+  updateShots() {
+    const H = this.hero, bottomlevel = H.flydepth ? DEPTH - H.flydepth : DEPTH;
+    for (let i = 0; i < this.shots.length; i++) {
+      const shp = this.shots[i];
+      if (shp.level >= bottomlevel) {
+        this.shots[i] = this.shots[this.shots.length - 1];
+        this.shots.pop();
+        i--;
+      } else {
+        if (shp.level) this.drawShot(shp.lane, shp.level);
+        shp.level += this.level.shSpeed;
+        if (shp.level > bottomlevel) shp.level = bottomlevel;
+      }
+    }
+  }
+
+  // ---- Flippers (STFlipper.c) -----------------------------------------------------------------
+  drawFlipper(cx, cy, dx, dy) {
+    this.va.color = this.level.flColor;
+    const dx4 = dx >> 2, dy4 = dy >> 2, dx8 = dx >> 3, dy8 = dy >> 3, x1 = cx + dx, y1 = cy + dy;
+    this.moveTo(cx, cy);
+    let x2 = dx8 - dy4, y2 = dy8 + dx4;
+    this.lineTo(x1 - x2, y1 - y2);
+    x2 = dx4 - dy8; y2 = dy4 + dx8;
+    this.lineTo(x1 - x2, y1 - y2);
+    this.lineTo(x1, y1);
+    x2 = dx8 + dy4; y2 = dy8 - dx4;
+    this.lineTo(cx + x2, cy + y2);
+    x2 = dx4 + dy8; y2 = dy4 - dx8;
+    this.lineTo(cx + x2, cy + y2);
+    this.lineTo(cx, cy);
+  }
+
+  createNewFlipper() {
+    if (this.activeFlippers < MAXFLIPPERS) {
+      const index = this.flippers.findIndex((f) => f.state === INACTIVE);
+      const f = this.flippers[index];
+      f.state = STAR;
+      f.lane = 0;
+      f.levelF = DEPTH << 16;
+      f.mirror = 0;
+      f.direction = this.rng.random() < 0 ? this.level.flRot : -this.level.flRot;
+      this.starApproach(index, this.level.flColor);
+      this.activeFlippers++;
+    }
+  }
+
+  segSkip(f) {
+    f.rotation += ANGLES / 2;
+    if (f.rotation >= ANGLES) f.rotation -= ANGLES;
+    f.mirror = f.mirror ? 0 : 1;
+    if ((f.levelF >> 16) === 0) this.hero.lanestat[this.grid.laneSel[f.vertex][f.rotation]] |= FlipMask;
+  }
+
+  // One rotation hop to a neighbouring vertex. up = +1 toward higher vertex numbers.
+  flipToVertex(f, up) {
+    const g = this.grid;
+    let bounced = false;
+    if (up) {
+      f.vertex++;
+      if (g.wraps) { if (f.vertex >= g.numsegs) f.vertex = 0; } else if (f.vertex >= g.numsegs) {
+        f.vertex = g.numsegs - 1;
+        bounced = true;
+        if ((f.levelF >> 16) === 0) this.hero.lanestat[f.vertex] |= FlipMask;
+      }
+    } else {
+      f.vertex--;
+      if (g.wraps) { if (f.vertex < 0) f.vertex = g.numsegs - 1; } else if (f.vertex === 0) {
+        f.vertex = 1;
+        bounced = true;
+        if ((f.levelF >> 16) === 0) this.hero.lanestat[0] |= FlipMask;
+      }
+    }
+    if (bounced) f.direction = -f.direction; else this.segSkip(f);
+    return bounced;
+  }
+
+  updateActiveFlipper(f) {
+    const g = this.grid, L = this.level, H = this.hero;
+    f.levelF = (f.levelF - L.flSpeed) | 0;       // 16.16 fixed point; the integer part is the depth
+    if ((f.levelF >> 16) <= 0) {
+      f.levelF &= 0xffff;
+      L.edgeCount++;
+    }
+
+    let y = f.direction, guard = 0;
+    while (y) {
+      if (++guard > 1000) throw Error('Flipper rotation did not settle');
+      const x = f.rotation;
+      let dx = g.nextSeg[f.vertex] - x, dy = g.prevSeg[f.vertex] - x;
+      if (dx < -ANGLES) dx = y + y;              // -999 marks "no vertex on that side"
+      if (dy < -ANGLES) dy = y + y;
+      if (y > 0) {
+        if (dx <= 0) dx += ANGLES;
+        if (dy <= 0) dy += ANGLES;
+        if (dx < dy) {
+          if (y >= dx) { y -= dx; f.rotation += dx; if (this.flipToVertex(f, true)) y = -y; } else { f.rotation += y; y = 0; }
+        } else if (y >= dy) { y -= dy; f.rotation += dy; if (this.flipToVertex(f, false)) y = -y; } else { f.rotation += y; y = 0; }
+        if (f.rotation >= ANGLES) f.rotation -= ANGLES;
+      } else {
+        if (dx >= 0) dx -= ANGLES;
+        if (dy >= 0) dy -= ANGLES;
+        if (dx > dy) {
+          if (y <= dx) { y -= dx; f.rotation += dx; if (this.flipToVertex(f, true)) y = -y; } else { f.rotation += y; y = 0; }
+        } else if (y <= dy) { y -= dy; f.rotation += dy; if (this.flipToVertex(f, false)) y = -y; } else { f.rotation += y; y = 0; }
+        if (f.rotation < 0) f.rotation += ANGLES;
+      }
+    }
+
+    const depth = f.levelF >> 16;
+    f.lane = g.laneSel[f.vertex][f.rotation];
+    let dx = g.unitlen[depth];
+    const dy = (dx * -SINS[f.rotation]) >> 8;
+    dx = (dx * COSINS[f.rotation]) >> 8;
+    const x = g.x[f.vertex][depth], yy = g.y[f.vertex][depth];
+    if (f.mirror) this.drawFlipper(x + dx, yy + dy, -dx, -dy); else this.drawFlipper(x, yy, dx, dy);
+
+    if (depth === 0) H.segmstat[f.vertex] |= FlipMask;
+
+    if (this.shotHitTest(f.lane, depth)) {
+      const sc = g.unitlen[depth];
+      this.addCrack(x, yy, -dx >> 3, -dy >> 3, L.flColor, sc, FlipperLeft, f.rotation, f.direction, 20);
+      this.addCrack(x + dx, yy + dy, dx >> 3, dy >> 3, L.flColor, sc, FlipperRight, f.rotation + ANGLES / 2, f.direction, 20);
+      this.sound('Swoosh');
+      L.flCount--;
+      L.totalCount--;
+      this.increaseScore(L.flPoints);
+      f.state = INACTIVE;
+      this.activeFlippers--;
+    }
+  }
+
+  updateFlippers() {
+    const g = this.grid, L = this.level;
+    for (const f of this.flippers) {
+      if (f.state < 0) {
+        // The star reached the far rim: grow into a Flipper hanging from that vertex.
+        f.vertex = Math.trunc(-(f.state + 1) / STARDIVISION);
+        f.state = ACTIVE;
+        if (!g.wraps && f.vertex === 0) f.vertex = 1;
+        if (f.vertex > g.numsegs) f.vertex = g.numsegs;
+        f.rotation = f.direction < 0 ? g.nextSeg[f.vertex] : g.prevSeg[f.vertex];
+      } else if (f.state === ACTIVE) this.updateActiveFlipper(f);
+    }
+    if (this.activeFlippers < MAXFLIPPERS && L.flCount > this.activeFlippers) {
+      if (this.rng.posRandom() < L.flProb + L.probIncrease) this.createNewFlipper();
+    }
+    L.starCount += L.flCount - this.activeFlippers;
+    L.activeCount += this.activeFlippers;
+  }
+
+  // ---- centre stars (STStars.c): enemies wait and arrive as stars beyond the far rim ---------
+  initCStars() {
+    this.firstUnused = 0;
+    this.stars = [];
+    for (let i = 0; i < MAXCENTERSTARS; i++) {
+      const s = { index: [0, 0], direction: [0, 0], ratio: CENTERSTARTRATIO, color: i & 7, state: STAR_AVAILABLE, notify: -1 };
+      for (let d = 0; d < 2; d++) {
+        s.index[d] = this.rng.posRandom() % this.grid.starsegs;
+        s.direction[d] = ((this.rng.random() & 1) << 1) - 1;
+      }
+      this.stars.push(s);
+    }
+  }
+
+  updateCStars() {
+    const g = this.grid;
+    let availcount = this.level.starCount;
+    for (let i = 0; i < this.stars.length; i++) {
+      let csp = this.stars[i];
+      const x1 = g.starx[csp.index[1]][1], x0 = g.starx[csp.index[0]][0] - x1;
+      const y1 = g.stary[csp.index[1]][1], y0 = g.stary[csp.index[0]][0] - y1;
+      if (csp.state === STAR_USED) {
+        csp.ratio += ARRIVALSPEED;
+        if (csp.ratio >= 256) {
+          csp.ratio = CENTERSTARTRATIO;
+          csp.state = STAR_AVAILABLE;
+          csp.color = 0;
+          const temp = csp;
+          // The original rolls a new path here and then overwrites it; the rolls still happen.
+          for (let d = 0; d < 2; d++) { this.rng.posRandom(); this.rng.random(); }
+          this.firstUnused--;
+          this.stars[i] = this.stars[this.firstUnused];
+          this.stars[this.firstUnused] = temp;
+          csp = this.stars[i];
+          this.flippers[temp.notify].state = -1 - temp.index[0];
+        }
+      } else if (availcount-- > 0) {
+        csp.color++;
+        if (csp.color > 6) csp.color = 0;
+      } else csp.state = STAR_UNAVAILABLE;
+
+      if (csp.state !== STAR_UNAVAILABLE) {
+        this.va.color = csp.color;
+        this.pixel(x1 + Math.trunc(x0 * csp.ratio / 256), y1 + Math.trunc(y0 * csp.ratio / 256));
+      } else csp.state = STAR_AVAILABLE;
+
+      for (let d = 0; d < 2; d++) {
+        csp.index[d] += csp.direction[d];
+        if (g.wraps) {
+          if (csp.index[d] < 0) csp.index[d] += g.starsegs;
+          else if (csp.index[d] >= g.starsegs) csp.index[d] -= g.starsegs;
+        } else {
+          if (csp.index[d] <= 0) { csp.index[d] = 0; csp.direction[d] = -csp.direction[d]; }
+          if (csp.index[d] >= g.starsegs) { csp.index[d] = g.starsegs; csp.direction[d] = -csp.direction[d]; }
+        }
+      }
+    }
+  }
+
+  starApproach(flipperIndex, color) {
+    if (this.firstUnused >= this.stars.length) {
+      this.flippers[flipperIndex].state = -(this.rng.posRandom() % (this.grid.numsegs - 1) + 1);
+    } else {
+      const s = this.stars[this.firstUnused];
+      s.state = STAR_USED;
+      s.notify = flipperIndex;
+      s.color = color;
+      this.firstUnused++;
+      this.flippers[flipperIndex].state = STAR;
+    }
+  }
+
+  // ---- debris (STCrack.c) ---------------------------------------------------------------------
+  addCrack(x, y, xv, yv, color, size, partcode, rotation, rotspeed, count) {
+    if (this.cracks.length < MAXCRACKS) this.cracks.push({ x, y, xv, yv, color, size, partcode, rotation, rotspeed, count });
+  }
+
+  flipperHalf1(cx, cy, dx, dy) {
+    this.va.color = 2;                           // fixed colour 2 in the original, not the level's
+    const dx4 = dx >> 2, dy4 = dy >> 2, dx8 = dx >> 3, dy8 = dy >> 3;
+    this.moveTo(cx, cy);
+    this.lineTo(cx + Math.trunc(dx / 2) + dy8, cy + Math.trunc(dy / 2) - dx8);
+    this.lineTo(cx + dx8 + dy4, cy + dy8 - dx4);
+    this.lineTo(cx + dx4 + dy8, cy + dy4 - dx8);
+    this.lineTo(cx, cy);
+  }
+
+  updateCracks() {
+    for (let i = 0; i < this.cracks.length; i++) {
+      const cp = this.cracks[i];
+      cp.x += cp.xv;
+      cp.y += cp.yv;
+      cp.rotation += cp.rotspeed;
+      while (cp.rotation >= ANGLES) cp.rotation -= ANGLES;
+      while (cp.rotation < 0) cp.rotation += ANGLES;
+      let dx = (cp.size * COSINS[cp.rotation]) >> 8, dy = (cp.size * -SINS[cp.rotation]) >> 8;
+      this.va.color = cp.color;
+      if (cp.partcode === FlipperLeft || cp.partcode === FlipperRight) this.flipperHalf1(cp.x, cp.y, dx, dy);
+      else if (cp.partcode === FlyingVector) {
+        dx >>= 1; dy >>= 1;
+        this.line(cp.x - dx, cp.y - dy, cp.x + dx, cp.y + dy);
+      }
+      if (--cp.count <= 0) {
+        this.cracks[i] = this.cracks[this.cracks.length - 1];
+        this.cracks.pop();
+        i--;
+      }
+    }
+  }
+
+  // ---- views for renderers and tests ----------------------------------------------------------
+  // Lines that stay on screen between steps: the field, score, spare ships, level number.
+  // Returned as { lines: [x1, y1, x2, y2, color, ...], score, level, lives, message }.
+  staticScene() {
+    const lines = [];
+    if (this.fieldVisible) {
+      const l = fieldLines(this.grid);
+      for (let i = 0; i < l.length; i += 4) lines.push(l[i], l[i + 1], l[i + 2], l[i + 3], COLOR_BG2);
+    }
+    // DisplayLives: ScoreSegmentScale is 15 on a 640 x 480 screen.
+    const S = 15, dx = S + S, sx = (dx * 3) >> 2, y = S + S + 4 + S;
+    for (let i = 0; i < Math.min(this.hero.lives, 8); i++) {
+      const p = Game.staticPlayerOutline(S + dx * i, y, sx, 0);
+      for (let k = 2; k < p.length; k += 2) lines.push(p[k - 2], p[k - 1], p[k], p[k + 1], COLOR_BG1);
+    }
+    return {
+      lines,
+      score: { value: this.hero.score, x: (S + 7) * 8 + 10, y: S + S + 4, scale: S, color: COLOR_BG1 },
+      level: { value: this.level.lvNumber, x: (this.grid.frame.right >> 1) - 7 - 3, y: 7 * 2 + 4, scale: 7, color: COLOR_BG2 },
+      message: this.message ? { text: this.message, x: (this.grid.frame.right - this.message.length * 12) >> 1, y: this.grid.frame.bottom - 2, scale: 3, color: COLOR_BG1 } : null,
+    };
+  }
+
+  // Everything that decides future behaviour, as plain data (for replay comparison).
+  snapshot() {
+    const H = this.hero, L = this.level;
+    return {
+      phase: this.phase, introStage: this.introStage, frameCounter: this.frameCounter, seed: this.rng.seed,
+      fieldDistance: this.fieldDistance, fieldVisible: this.fieldVisible, cumulativerr: this.cumulativerr,
+      shotRotation: this.shotRotation, firstUnused: this.firstUnused, activeFlippers: this.activeFlippers,
+      levelComplete: this.levelComplete, levelBonus: this.levelBonus, levelStBonus: this.levelStBonus,
+      hero: { ...H, lanestat: H.lanestat.slice(), segmstat: H.segmstat.slice() },
+      level: { number: L.lvNumber, flCount: L.flCount, totalCount: L.totalCount, edgeCount: L.edgeCount, starCount: L.starCount, activeCount: L.activeCount, probIncrease: L.probIncrease, plSuperZaps: L.plSuperZaps },
+      shots: this.shots.map((s) => ({ ...s })),
+      flippers: this.flippers.map((f) => ({ ...f })),
+      stars: this.stars.map((s) => ({ ...s, index: s.index.slice(), direction: s.direction.slice() })),
+      cracks: this.cracks.map((c) => ({ ...c })),
+      explosions: this.explosions.map((e) => ({ ...e })),
+      colors: this.colors.map((c) => c.slice()),
+    };
+  }
+}

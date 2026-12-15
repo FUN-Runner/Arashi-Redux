@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arashi Redux — Classic slice (M1 review build)</title>
+<style>
+:root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#000;color:var(--ink);font:15px/1.45 ui-monospace,Menlo,Consolas,monospace}
+body{display:flex;flex-direction:column;align-items:center}
+#stage{position:relative;width:min(100vw,calc((100vh - 4.5rem) * 4 / 3));aspect-ratio:4/3;max-height:calc(100vh - 4.5rem)}
+canvas{display:block;width:100%;height:100%;background:#000;outline:none;touch-action:none;cursor:crosshair}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.72);padding:1rem;overflow:auto}
+#overlay[hidden]{display:none}
+#panel{max-width:34rem;width:100%;background:var(--panel);border:1px solid var(--edge);padding:1.25rem 1.5rem;max-height:100%;overflow:auto}
+h1{font-size:1.25rem;letter-spacing:.12em;text-transform:uppercase;margin:0 0 .5rem;color:var(--accent);font-weight:600}
+p{margin:.5rem 0;color:var(--dim)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:.15rem 1rem;margin:.75rem 0;font-size:.9rem}
+dt{color:var(--ink)}dd{margin:0;color:var(--dim)}
+.row{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:.75rem 0}
+label{display:flex;gap:.4rem;align-items:center;font-size:.9rem;color:var(--dim)}
+button,select{font:inherit;color:var(--ink);background:#1a2130;border:1px solid #47516a;padding:.4rem .7rem}
+#primary{background:var(--accent);color:#111;border-color:var(--accent);font-weight:600;padding:.5rem 1.4rem;letter-spacing:.06em}
+button:focus-visible,select:focus-visible{outline:2px solid #8bd5ff;outline-offset:2px}
+details{margin-top:.75rem;font-size:.85rem;color:var(--dim)}
+summary{cursor:pointer;color:var(--ink)}
+pre{white-space:pre-wrap;font-size:.75rem;max-height:14rem;overflow:auto;border:1px solid var(--edge);padding:.5rem}
+footer{width:min(100vw,60rem);padding:.4rem .75rem;font-size:.8rem;color:var(--dim);display:flex;gap:1rem;justify-content:space-between;flex-wrap:wrap}
+a{color:#8bd5ff}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="screen" width="640" height="480" tabindex="0" aria-label="Arashi playfield"></canvas>
+  <div id="overlay">
+    <div id="panel" role="dialog" aria-labelledby="panel-heading">
+      <h1 id="panel-heading">Arashi Redux</h1>
+      <p id="panel-text"></p>
+      <div class="row"><button id="primary" type="button">Start</button></div>
+      <dl>
+        <dt>Move</dt><dd>Mouse (captured on Start; or hold the left button and drag), wheel, A / D or arrow keys</dd>
+        <dt>Fire</dt><dd>Left button or Space (hold for repeat fire)</dd>
+        <dt>Superzapper</dt><dd>Right button or E (once per level, then one weak zap)</dd>
+        <dt>Pause</dt><dd>P, Escape or middle button. Also pauses when the window loses focus.</dd>
+      </dl>
+      <div class="row">
+        <label>Mouse <select id="mouse-mode">
+          <option value="horizontal">Left / right (original default)</option>
+          <option value="rim">Follow the rim (original "relative")</option>
+          <option value="vertical">Up / down</option>
+        </select></label>
+        <label>Sensitivity <select id="sensitivity">
+          <option value="2">Very low</option><option value="3">Low</option>
+          <option value="4" selected>Medium (original default)</option><option value="7">High</option>
+        </select></label>
+      </div>
+      <details>
+        <summary>Credits and licences</summary>
+        <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
+        <p>The segment character tables are adapted from <a href="https://github.com/stephank/arashi-js/tree/cb8c908591e8c73cd23508d177c9803325b7d12b">ArashiJS</a>, © 2010 Stéphan Kochen, GNU GPL version 2.</p>
+        <p>Arashi Redux itself is free software under the GNU General Public License, version 2 only, with no warranty. This file is built from readable source; the complete source, build script and tests are in the project repository (<a href="https://github.com/FUN-Runner/Arashi-Redux">FUN-Runner/Arashi-Redux</a>), and the script inside this page is that source, unminified.</p>
+        <details><summary>Original Arashi licence (MIT)</summary><pre>__MIT_LICENSE__</pre></details>
+        <details><summary>GNU General Public License, version 2</summary><pre>__GPL_LICENSE__</pre></details>
+      </details>
+    </div>
+  </div>
+</div>
+<footer><span id="note"></span><span>M1 review build · not the finished game · no sound yet</span></footer>
+<script>
+__SCRIPT__
+</script>
+</body>
+</html>
