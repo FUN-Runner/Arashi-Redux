@@ -1,0 +1,33 @@
+# Arashi Redux
+
+A browser modernization of Juri Munkki's classic Macintosh Arashi (1992), preserving its gameplay and vector identity.
+
+## Project authority
+Nate is product owner. ChatGPT is project PMO: architecture, design, source research, task delegation, integration review, QA and releases. Claude Code in VS Code or separate ChatGPT chats may implement scoped work orders. GitHub is the canonical project record. Owner approvals override proposals. Keep approved, experimental, deferred and unverified items distinct. Use review branches for substantial changes; report commits, tests, gaps and blockers. Do not publish builds without owner authorization.
+
+## Approved direction
+- Original Arashi is the gameplay authority, not generic Tempest or Geometry Wars. Preserve mechanics, geometry, enemy behavior, progression and scoring where recoverable.
+- Browser-first, dependency-free standalone build is the initial architectural target, subject to evidence.
+- Hard classic Mac/Vectrex vector rendering remains selectable in settings. Restrained Geometry Wars-inspired enhancements are an exploratory visual direction: crisp lines, optional glow, particles, trails, shockwaves; no visual overload. Independent black, subtle generic and dynamic level-specific backgrounds. Fullscreen, line thickness, CRT/phosphor options, reduced flashing, responsive display approved.
+- Mouse-first, standard three-button mouse assumed; wheel input approved for exploration. Keyboard, gamepad, spinner, sensitivity, remapping, optional autofire approved. Exact mappings not locked.
+- Auto-pause on hidden tab or loss of window/application focus. Return remains paused by default; optional auto-resume. Clear held input and discard elapsed background simulation time. Local saves, restored runs, high scores, unlocked level selection and stats approved.
+- Gameplay clarity: zap availability, enemy introductions, extra-life feedback, optional enemy count, quick restart.
+- Audio: recover original effects where licensed/possible, volume controls, optional electronic soundtrack and positional effects.
+- Classic, Enhanced, Practice, Endless modes approved in principle; exact new mechanics not locked. Keep gameplay modifiers separate from classic scoring and record rulesets.
+- Level editor approved but deferred until main engine development is complete.
+
+## Proposed initial controls (test before locking)
+Mouse horizontal movement; wheel alternative movement; left fire; right zap; middle pause. Keyboard A/D or arrows, Space fire, E zap, P/Escape pause. Gamepad stick/D-pad, A fire, X zap, Start pause. Pointer lock only on intentional interaction; support escape and context-menu suppression within play.
+
+## Development sequence
+1. Source archaeology and fidelity matrix; pin upstream revisions; recover resource forks, shape data, scripts and audio. Establish original executable/footage reference where possible.
+2. Small deterministic playable prototype, original geometry and player movement; original timing validated before tuning.
+3. Full recoverable classic parity, tests of enemy behavior, scoring, life/zap rules, transitions, progression.
+4. QoL, settings, input, accessibility, persistence, audio, restrained enhanced renderer.
+5. Enhanced/Practice/Endless refinements; editor last.
+
+## Source policy
+See docs/SOURCES.md. Use other projects for browser-conversion convenience, never silently replace original Arashi behavior. No unlicensed third-party code/assets. Preserve MIT upstream notices for reused Arashi material.
+
+## Engineering / QA
+Proposed modular JS source with reproducible single-file index.html distribution, Canvas 2D initially, fixed-step seeded simulation with timestep validated against original, renderer separate from state, versioned save schema, local test runner and tuning/reference docs. Test deterministic replay, frame-rate independence, focus pause, held input, open vs closed rims, lane boundaries, collision, score/life rules, settings and save migration. Test browser play manually before release. No gameplay implementation yet.
