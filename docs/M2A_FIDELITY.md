@@ -59,7 +59,7 @@ Four M1 games (three seeds played through two levels, one that loses all three s
 - With it active, the same seed gives a different game. Two things the original Spiker code does reach levels without Spikers:
   1. it rolls one random number per idle lane on every step, on every level, even where the chance is zero, so enemies arrive at other moments for a given seed;
   2. in the last steps of the ride its shot test discards shots left behind the far end. They are no longer drawn or moved by then, and the next level clears them, so nothing visible or scored changes.
-- Rules, counts, speeds and timers on levels 1 and 2 are unchanged. Item 1 means M1's random sequence was not the original's; M2A's is closer (it will shift again when Fuseballs and Pulsars are added, if their code also rolls dice on early levels).
+- Rules, counts, speeds and timers on levels 1 and 2 are unchanged. Item 1 means M1's random sequence was not the original's. For levels 1 to 10 M2A now draws random numbers in the source's order: checked in the source, the Fuseball and Pulsar code draws from this generator only when such enemies are owed or active, and the starfield and Fuseball wobble use the separate `FastRandom` generator. So later milestones should not shift levels 1 to 10 again.
 
 ## Kept on purpose although it looks odd
 - A plasma bolt is drawn once more beyond the rim on the step it passes it (the original draws before it tests).
