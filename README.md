@@ -31,3 +31,6 @@ See docs/SOURCES.md. Use other projects for browser-conversion convenience, neve
 
 ## Engineering / QA
 Proposed modular JS source with reproducible single-file index.html distribution, Canvas 2D initially, fixed-step seeded simulation with timestep validated against original, renderer separate from state, versioned save schema, local test runner and tuning/reference docs. Test deterministic replay, frame-rate independence, focus pause, held input, open vs closed rims, lane boundaries, collision, score/life rules, settings and save migration. Test browser play manually before release. No gameplay implementation yet.
+
+## PMO operating cadence (owner-approved)
+Continue routine research, implementation, testing, documentation and review without requesting permission at each checkpoint. Stop for owner decisions, visual/play-feel acceptance where human judgment is required, or genuine blockers. Never imply unattended/background execution. Keep review branches and evidence current; no release/deployment without authorization.
