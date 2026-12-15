@@ -16,9 +16,12 @@ const fixture = JSON.parse(readFileSync(new URL('./fixtures/m1-levels-1-2.json',
 //  2. in the last steps of the ride its shot test discards shots left behind the far end
 //     (they are no longer drawn or moved, and the next level clears them anyway).
 // With those two taken out again, the current code must reproduce the M1 recordings exactly.
+// The starfield between levels (added after M2B) changes the number of steps before play, so it
+// is set aside too.
 class WithoutSpikerCode extends Game {
   spikerDice() { return 65535; }
   flySpikes() {}
+  starfieldPlan() { return []; }
 }
 
 function replay(GameClass, run) {
@@ -54,7 +57,7 @@ test('with the original Spiker dice the same seed gives a different, but rule-id
   const run = fixture.runs[0], r = replay(Game, run);
   assert.notEqual(r.chain, run.final);
   // The discarded ride shots alone change nothing that is drawn or scored.
-  class OnlyDiceRemoved extends Game { spikerDice() { return 65535; } }
+  class OnlyDiceRemoved extends Game { spikerDice() { return 65535; } starfieldPlan() { return []; } }
   for (const other of fixture.runs) {
     const x = replay(OnlyDiceRemoved, other);
     assert.deepEqual([x.game.level.lvNumber, x.game.phase, x.game.hero.score, x.game.hero.lives], [other.endLevel, other.endPhase, other.endScore, other.endLives], 'seed ' + other.seed);

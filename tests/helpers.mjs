@@ -10,7 +10,7 @@ export function input(fields = {}) { return { ...emptyInput(), ...fields }; }
 export function playing(opts = {}) {
   const game = new Game(data, { seed: 1, ...opts });
   let guard = 0;
-  while (game.phase !== 'play') { game.step(); if (++guard > 200) throw Error('intro did not end'); }
+  while (game.phase !== 'play') { game.step(); if (++guard > 400) throw Error('intro did not end'); }
   return game;
 }
 
