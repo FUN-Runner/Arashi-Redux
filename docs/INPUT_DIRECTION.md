@@ -18,3 +18,9 @@
 1. Keep the original default (rotary, right = clockwise). Faithful; feels reversed from the starting position.
 2. Rotary, left = clockwise, with keys reversed to match. Feels natural at the bottom of the field, reversed along the top.
 3. Directional. Easiest; recommended by the original manual for casual play; the keyboard would still need a rule (it has no directional mode in the original).
+
+**Since M4A (docs/M4A_INPUT_PROGRESSION.md):**
+- Keys can be remapped, and there is an Original preset: Z right, Shift left, comma fire, Space zap, from the shipped KEYS 128.
+- The wheel has its own reverse option; "Reverse keys" covers keys and gamepad directions.
+- A gamepad moves the ship digitally, like keys.
+- The default mouse setting is still the original rotary one; the owner's choice above is still open.

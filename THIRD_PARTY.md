@@ -43,4 +43,7 @@
 ## M3C (display)
 - No new imports. The Redux renderer, backgrounds, reduced flashing, the visual lab and the title candidates are new code for this project (GPL-2.0-only). They draw the same original display lists, logos and lettering already listed above. The "REDUX" capitals of the title mark (B, the default since the owner's choice of 2026-12-15, and alternatives A and C) are drawn on a 6 × 10 grid for this project; they are not taken from any font. The original PICT 131 logo is drawn unchanged. No Atari names, logos or artwork are used.
 
+## M4A (input and progress)
+- No new imports. The Original key preset uses the facts of the shipped `KEYS 128` resource (four key codes: Z, Shift, comma, Space; decoded in `tests/m4a.test.mjs`); no data is copied. Progress, remapping, gamepad, autofire and settings are new code for this project (GPL-2.0-only). The gamepad uses only the browser's Gamepad API.
+
 Update this register on each import. See docs/LICENSING.md.

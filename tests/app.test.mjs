@@ -46,7 +46,10 @@ test('input: the five mouse settings of the original, and reversed keys and whee
   s.reverseKeys = true;
   s.wheelNotches(1); s.mouseMove(10, 0);
   const r = s.take();
-  assert.deepEqual([r.right, r.left, r.wheel, r.mx], [false, true, -8, 10], 'keys and wheel swap; the mouse is set by its own option');
+  assert.deepEqual([r.right, r.left, r.wheel, r.mx], [false, true, 8, 10], 'keys swap; the wheel has its own option since M4A');
+  s.reverseWheel = true;
+  s.wheelNotches(1);
+  assert.equal(s.take().wheel, -8, 'wheel reversed');
   s.keyUp('ArrowRight'); s.keyDown('KeyA');
   assert.deepEqual([s.take().right, s.take().left], [true, false]);
 });
