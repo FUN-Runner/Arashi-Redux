@@ -12,7 +12,10 @@ import { LevelSelect } from '../shell/levelselect.mjs';
 import { GameOver } from '../shell/gameover.mjs';
 import { Display } from '../render/display.mjs';
 import { TitleBrand } from '../shell/brand.mjs';
-import { visualDefaults, ORIGINAL_PRESET, VISUAL_KEYS } from '../shell/records.mjs';
+import { visualDefaults, ORIGINAL_PRESET, VISUAL_KEYS, controlDefaults } from '../shell/records.mjs';
+import { recordGame, arcadeLimit, resetProgress, resetStats } from '../shell/progress.mjs';
+import { ACTIONS, ACTION_LABELS, MOUSE_ACTIONS, PAD_ACTIONS, PAD_BUTTON_NAMES, presetBindings, assignKey, clearKey, keyLabel, unboundActions, actionForKey } from './bindings.mjs';
+import { GamepadInput } from './gamepad.mjs';
 import { InputState, packInput, MOUSE_MODES } from './input.mjs';
 import { Storage, MemoryStore } from './storage.mjs';
 import { AudioEngine } from '../audio/engine.mjs';
@@ -20,7 +23,6 @@ import { SOUND_IDS, UNREACHED } from '../audio/sounds.mjs';
 import { originalSounds } from '../audio/originals.mjs';
 import { renderSound } from '../audio/synth.mjs';
 
-const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Space', 'KeyE'];
 const TICK_MS = 1000 / 60.15;                    // one Macintosh tick
 const MAX_STEPS_PER_FRAME = 8;                   // a longer stall is dropped, not replayed
 const VOLUME_KEYS = { '-': -1, '_': -1, '=': 1, '+': 1 };   // GameEvent.c: SKVolume(volume -/+ 1), 0 to 8
@@ -32,7 +34,10 @@ export function startApp(data, win = window, soundPack = null) {
   const overlay = $('overlay'), heading = $('panel-heading'), text = $('panel-text'), primary = $('primary');
   const note = $('note'), modeSelect = $('mouse-mode'), sensSelect = $('sensitivity'), reverseKeys = $('reverse-keys');
   const gameModeSelect = $('game-mode'), fuseScores = $('fuse-scores'), saveButton = $('save-game'), endButton = $('end-game');
-  const shellOptions = $('shell-options'), status = $('status');
+  const shellOptions = $('shell-options'), status = $('status'), restartButton = $('restart-game'), info = $('info');
+  const progressionSelect = $('progression'), presetSelect = $('control-preset'), wheelBox = $('wheel'), reverseWheelBox = $('reverse-wheel'), autofireSelect = $('autofire');
+  const padEnabled = $('pad-enabled'), padDeadZone = $('pad-dead-zone'), padStatus = $('pad-status'), controlsStatus = $('controls-status');
+  const hudInfoBox = $('hud-info'), autoResumeBox = $('auto-resume'), progressText = $('progress-text');
   const masterVolume = $('master-volume'), sfxVolume = $('sfx-volume'), muted = $('muted'), loudSounds = $('loud-sounds');
   const lookSelect = $('look'), backgroundSelect = $('background'), glowRange = $('glow'), thicknessRange = $('thickness');
   const particlesRange = $('particles'), trailsRange = $('trails'), reduceFlashSelect = $('reduce-flashing'), titleSelect = $('title-treatment');
@@ -46,7 +51,10 @@ export function startApp(data, win = window, soundPack = null) {
   const storage = new Storage(store, data);
   const settings = storage.loadSettings();
   const records = storage.loadRecords();
+  let progress = storage.loadProgress();
   const input = new InputState();
+  const gamepad = new GamepadInput(settings.pad);
+  let run = null;                                  // the game in progress: how it started, for restart and statistics
   const originals = soundPack ? originalSounds(soundPack) : null;
   const soundsFor = (name) => (name === 'original' && originals ? originals : renderSound);
   let audio;
@@ -60,8 +68,8 @@ export function startApp(data, win = window, soundPack = null) {
   let audioClock = 0;                               // game time in seconds: the steps' ticks, never the wall clock
   const options = { ...DEFAULT_OPTIONS };
   const selectMemory = { thelevel: 0 };            // STLevelSelect.c keeps it in a static variable
-  let highestLastLevel = 9;                         // GameLoop.c: kept while the program runs
-  let screen = null, mode = 'panel', paused = false, dragging = false, captureFailed = false;
+  let sessionHighest = 9;                           // GameLoop.c highestLastLevel: the original, session-only rule
+  let screen = null, mode = 'panel', paused = false, pausedBy = null, dragging = false, captureFailed = false, resumeTimer = null, capturing = null;
   let replay = null, acc = 0, last = null, pending = { start: false, quit: false, click: false, keys: [], scroll: 0 };
   const modeName = () => (settings.restart ? 'practice' : 'arcade');
   const freshSeed = () => (Math.floor(win.performance.now() * 1000 + Date.now()) % 2147483646) + 1;
@@ -86,6 +94,18 @@ export function startApp(data, win = window, soundPack = null) {
     trailsRange.value = String(settings.trails);
     reduceFlashSelect.value = settings.reduceFlashing;
     titleSelect.value = settings.titleTreatment;
+    progressionSelect.value = settings.progression;
+    presetSelect.value = settings.controlPreset;
+    wheelBox.checked = settings.wheel;
+    reverseWheelBox.checked = settings.reverseWheel;
+    autofireSelect.value = settings.autofire;
+    padEnabled.checked = settings.pad.enabled;
+    padDeadZone.value = String(settings.pad.deadZone);
+    for (const a of PAD_ACTIONS) $('pad-' + a).value = String(settings.pad.buttons[a]);
+    for (const b of [0, 1, 2]) $('mouse-' + b).value = settings.mouseButtons[b];
+    hudInfoBox.checked = settings.hudInfo;
+    autoResumeBox.checked = settings.autoResume;
+    showKeys();
     soundSet.value = originals ? settings.soundSet : 'authored';
     soundSet.querySelector('option[value=original]').disabled = !originals;
   }
@@ -96,11 +116,12 @@ export function startApp(data, win = window, soundPack = null) {
     if (!inGame()) {
       settings.restart = Number(gameModeSelect.value) ? 1 : 0;
       settings.showFuseScores = fuseScores.checked;
+      settings.progression = progressionSelect.value === 'session' ? 'session' : 'saved';
     }
+    readControls();
     Object.assign(options, MOUSE_MODES[settings.mouseMode] || MOUSE_MODES['right-clockwise']);
     options.sensitivity = settings.sensitivity;
     options.showFuseScores = settings.showFuseScores;
-    input.reverseKeys = settings.reverseKeys;
     settings.masterVolume = Math.max(0, Math.min(100, Math.round(Number(masterVolume.value)) || 0));
     settings.sfxVolume = Math.max(0, Math.min(100, Math.round(Number(sfxVolume.value)) || 0));
     settings.muted = muted.checked;
@@ -118,6 +139,159 @@ export function startApp(data, win = window, soundPack = null) {
     storage.saveSettings(settings);
   }
   const inGame = () => screen instanceof Game || screen instanceof GameOver;
+
+  // ---- controls (M4A): bindings, mouse buttons, wheel, autofire, gamepad ---------------------------
+  function readControls() {
+    settings.wheel = wheelBox.checked;
+    settings.reverseWheel = reverseWheelBox.checked;
+    settings.autofire = ['toggle', 'always'].includes(autofireSelect.value) ? autofireSelect.value : 'off';
+    for (const b of [0, 1, 2]) settings.mouseButtons[b] = MOUSE_ACTIONS.includes($('mouse-' + b).value) ? $('mouse-' + b).value : 'none';
+    const buttons = Object.fromEntries(PAD_ACTIONS.map((a) => [a, Number($('pad-' + a).value)]));
+    if (new Set(Object.values(buttons)).size === PAD_ACTIONS.length) settings.pad.buttons = buttons;
+    else { controlsStatus.textContent = 'Each gamepad action needs its own button; the change was not made.'; for (const a of PAD_ACTIONS) $('pad-' + a).value = String(settings.pad.buttons[a]); }
+    settings.pad.enabled = padEnabled.checked;
+    settings.pad.deadZone = Math.max(0.05, Math.min(0.9, Math.round(Number(padDeadZone.value) * 100) / 100 || 0.3));
+    settings.hudInfo = hudInfoBox.checked;
+    settings.autoResume = autoResumeBox.checked;
+    if (!settings.hudInfo) info.textContent = '';
+    // Autofire switched on at any point marks the run in progress as assisted.
+    if (settings.autofire !== 'off' && run && !run.ended) { run.assisted = true; if (replay) replay.assists = { ...replay.assists, autofire: settings.autofire }; }
+    applyControls();
+  }
+  function applyControls() {
+    input.configure({ keys: settings.keys, mouse: settings.mouseButtons, reverseKeys: settings.reverseKeys, reverseWheel: settings.reverseWheel, autofire: settings.autofire });
+    gamepad.configure(settings.pad);
+    const stranded = unboundActions(settings.keys, settings.mouseButtons, settings.pad);
+    if (stranded.length) controlsStatus.textContent = 'Not bound: ' + stranded.map((a) => ACTION_LABELS[a]).join(', ') + '.';
+  }
+  // The key table: two keys per action, each with a Change button (press a key; Escape cancels).
+  function showKeys() {
+    const body = $('key-table').tBodies[0];
+    body.textContent = '';
+    for (const a of ACTIONS) {
+      const tr = doc.createElement('tr'), th = doc.createElement('th');
+      th.scope = 'row';
+      th.textContent = ACTION_LABELS[a] + (a === 'pause' ? ' (Escape always pauses)' : '');
+      tr.appendChild(th);
+      for (const slot of [0, 1]) {
+        const td = doc.createElement('td'), b = doc.createElement('button');
+        b.type = 'button';
+        const code = settings.keys[a][slot];
+        b.textContent = capturing && capturing.action === a && capturing.slot === slot ? 'Press a key…' : code ? keyLabel(code) : '(none)';
+        b.setAttribute('aria-label', `${ACTION_LABELS[a]}, key ${slot + 1}: ${code ? keyLabel(code) : 'none'}. Change`);
+        b.dataset.action = a; b.dataset.slot = String(slot);
+        b.addEventListener('click', () => { capturing = { action: a, slot }; controlsStatus.textContent = `Press the key for ${ACTION_LABELS[a]} (Escape cancels, Backspace clears).`; showKeys(); body.querySelector(`button[data-action="${a}"][data-slot="${slot}"]`).focus(); });
+        td.appendChild(b);
+        tr.appendChild(td);
+      }
+      body.appendChild(tr);
+    }
+  }
+  function captureKey(e) {
+    const { action, slot } = capturing;
+    capturing = null;
+    if (e.code === 'Escape') controlsStatus.textContent = 'Not changed.';
+    else if (e.code === 'Backspace' || e.code === 'Delete') { settings.keys = clearKey(settings.keys, action, slot); settings.controlPreset = 'custom'; controlsStatus.textContent = `${ACTION_LABELS[action]}: key ${slot + 1} cleared.`; }
+    else {
+      const r = assignKey(settings.keys, action, e.code, slot);
+      if (r.refused) controlsStatus.textContent = r.refused + '; not changed.';
+      else {
+        settings.keys = r.keys;
+        settings.controlPreset = 'custom';
+        controlsStatus.textContent = `${ACTION_LABELS[action]}: ${keyLabel(e.code)}` + (r.moved ? ` (taken from ${ACTION_LABELS[r.moved.from]})` : '') + '.';
+      }
+    }
+    presetSelect.value = settings.controlPreset;
+    applyControls();
+    showKeys();
+    storage.saveSettings(settings);
+    const again = $('key-table').querySelector(`button[data-action="${action}"][data-slot="${slot}"]`);
+    if (again) again.focus();
+  }
+  function applyControlPreset(name) {
+    if (name === 'custom') return;
+    const b = presetBindings(name);
+    settings.controlPreset = name;
+    settings.keys = b.keys;
+    settings.mouseButtons = b.mouse;
+    settingsToForm();
+    readOptions();
+  }
+  function restoreControls() {
+    const d = controlDefaults();
+    Object.assign(settings, { controlPreset: d.controlPreset, keys: d.keys, mouseButtons: d.mouseButtons, wheel: d.wheel, reverseWheel: d.reverseWheel, pad: d.pad, autofire: d.autofire, reverseKeys: false, mouseMode: 'right-clockwise', sensitivity: 4 });
+    settingsToForm();
+    readOptions();
+    controlsStatus.textContent = 'Default controls restored.';
+  }
+
+  // Gamepad: read every animation frame, whatever the screen.
+  function pollPad() {
+    const nav = win.navigator;
+    if (!nav || !nav.getGamepads) return;
+    let pads;
+    try { pads = nav.getGamepads(); } catch { return; }
+    const r = gamepad.read(pads);
+    if (r.event === 'connected') padStatus.textContent = `Gamepad: ${gamepad.id}${gamepad.standard ? '' : ' (not the standard layout: buttons may differ)'}.`;
+    if (r.event === 'disconnected') {
+      padStatus.textContent = 'The gamepad was disconnected.';
+      if (screen && !paused && overlay.hidden) pause('The gamepad was disconnected.', 'pad');
+    }
+    const h = r.held, p = r.pressed;
+    if (!overlay.hidden) {
+      if (p.pause && (paused || !screen)) primary.click();
+      input.setPad({});
+      return;
+    }
+    if (!screen || paused) { input.setPad({}); return; }
+    if (p.pause) { pause('Gamepad pause pressed.', 'user'); return; }
+    if (screen instanceof Game) {
+      input.setPad({ left: h.left, right: h.right, fire: h.fire });
+      if (p.zap) input.padZap();
+      if (p.fire) input.padFirePress();
+      return;
+    }
+    input.setPad({});
+    const sign = settings.reverseKeys ? -1 : 1;
+    if (screen instanceof TitleSequence) { if (p.accept || p.fire) pending.start = true; if (p.back) pending.quit = true; }
+    else if (screen instanceof LevelSelect) {
+      if (p.right) pending.scroll += sign; if (p.left) pending.scroll -= sign;
+      if (p.accept || p.fire) pending.start = true; if (p.back) pending.quit = true;
+    } else if (screen instanceof GameOver) {
+      if (p.left) input.mouseMove(20, 0); if (p.right) input.mouseMove(-20, 0);
+      if (p.accept || p.fire) pending.click = true;
+      if (p.back) pending.keys.push('Backspace');
+      if (p.pause) pending.keys.push('Enter');
+    }
+  }
+
+  // ---- progress and statistics (M4A) ----------------------------------------------------------------
+  function showProgress() {
+    const st = progress.stats, mins = Math.round(st.steps / 20.05 / 60);
+    progressText.textContent = (settings.progression === 'session'
+      ? `Arcade starts this session: up to level ${Math.max(9, sessionHighest)} (original rule).`
+      : `Arcade progress: highest level completed ${progress.arcadeHighest ?? 'none yet'}; starts up to level ${arcadeLimit(progress, sessionHighest, 'saved')}.`) +
+      ` Games played: ${st.games.arcade} Arcade, ${st.games.practice} Practice; levels cleared ${st.levelsCleared}; highest level reached ${st.highestLevel.arcade} (Arcade), ${st.highestLevel.practice} (Practice); about ${mins} min played` +
+      (st.assistedGames ? `; ${st.assistedGames} with autofire` : '') + '. Review starts and title demos are never counted.';
+  }
+  // A game has ended (game over, End game or Restart): progress and statistics, never for review starts.
+  function endRun(game) {
+    if (!run || run.ended) return;
+    run.ended = true;
+    if (review) return;
+    if (game.highestLastLevel !== null) sessionHighest = game.highestLastLevel;
+    progress = recordGame(progress, { restart: run.restart, startLevel: run.startLevel, lastLevel: game.level.lvNumber, completed: game.highestLastLevel, steps: run.steps, assisted: run.assisted });
+    if (!storage.saveProgress(progress)) status.textContent = 'Progress could not be stored in this browser; it is kept until the page closes.';
+    showProgress();
+  }
+  let confirmAction = null;
+  function askConfirm(textValue, action) {
+    confirmAction = action;
+    $('confirm-text').textContent = textValue;
+    $('confirm-row').hidden = false;
+    $('confirm-no').focus();
+  }
+  function closeConfirm() { confirmAction = null; $('confirm-row').hidden = true; }
 
   // ---- display (M3C): look, background, effects, reduced flashing, title branding --------------------
   // A display setting the player changes is remembered as chosen (settings.explicit); the others keep
@@ -184,6 +358,19 @@ export function startApp(data, win = window, soundPack = null) {
     else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
   }
 
+  function resume() {
+    if (resumeTimer) { win.clearTimeout(resumeTimer); resumeTimer = null; }
+    paused = false; pausedBy = null; overlay.hidden = true; input.clear(); gamepad.clear(); acc = 0; last = null;
+    unlockAudio(); audio.resume(); canvas.focus(); capture(); describe();
+  }
+  // Optional auto-resume: only after a pause caused by the window or tab, one second after it is back,
+  // and only if nothing else has happened meanwhile; held input is cleared as for a manual resume.
+  function maybeAutoResume() {
+    if (!settings.autoResume || !paused || pausedBy !== 'focus' || resumeTimer || doc.hidden) return;
+    text.textContent = 'Resuming in one second… (press Resume now, or Escape to stay paused)';
+    resumeTimer = win.setTimeout(() => { resumeTimer = null; if (paused && pausedBy === 'focus' && !doc.hidden && doc.hasFocus()) resume(); }, 1000);
+  }
+
   function showPanel(title, body, button) {
     heading.textContent = title;
     text.textContent = body;
@@ -192,6 +379,7 @@ export function startApp(data, win = window, soundPack = null) {
     saveButton.hidden = !gamePause;
     saveButton.disabled = !(gamePause && screen.phase === 'play' && !review);   // GamePause.c: only during play
     endButton.hidden = !gamePause;
+    restartButton.hidden = !gamePause;
     shellOptions.disabled = inGame();
     status.textContent = '';
     overlay.hidden = false;
@@ -224,17 +412,18 @@ export function startApp(data, win = window, soundPack = null) {
     describe();
   }
   function toSelect() {
-    screen = new LevelSelect(data, { restart: settings.restart, highestLastLevel, saved: records.saved[modeName()], memory: selectMemory });
+    screen = new LevelSelect(data, { restart: settings.restart, highestLastLevel: arcadeLimit(progress, sessionHighest, settings.progression), saved: records.saved[modeName()], memory: selectMemory });
     describe();
   }
   function toGame(level, saved) {
     const seed = review && review.seed !== null ? review.seed : freshSeed();
     screen = new Game(data, { seed, startLevel: level, options: { ...options }, restart: settings.restart, scoreTable: records.scores[modeName()], savedGame: saved ? records.saved[modeName()] : null });
-    replay = { seed, startLevel: level, saved: saved ? { ...records.saved[modeName()] } : null, restart: settings.restart, options: { ...screen.options }, optionChanges: [], steps: [] };
+    replay = { seed, startLevel: level, saved: saved ? { ...records.saved[modeName()] } : null, restart: settings.restart, options: { ...screen.options }, optionChanges: [], steps: [], assists: { autofire: settings.autofire } };
+    run = { startLevel: saved ? records.saved[modeName()].lvnum : level, level, saved, restart: settings.restart, steps: 0, assisted: settings.autofire !== 'off', ended: false };
     describe();
   }
   function toGameOver(game) {
-    if (game.highestLastLevel !== null) highestLastLevel = game.highestLastLevel;
+    endRun(game);
     screen = new GameOver(data, { score: game.hero.score, restart: settings.restart, table: records.scores[modeName()], rngSeed: freshSeed() });
     describe();
   }
@@ -262,10 +451,13 @@ export function startApp(data, win = window, soundPack = null) {
     describe();
   }
 
-  function pause(reason) {
+  // by: 'user' (P, Escape, a button), 'focus' (window or tab), 'pad' (gamepad lost), 'capture'.
+  function pause(reason, by = 'user') {
     if (paused || overlay.hidden === false) return;
     paused = true;
+    pausedBy = by;
     input.clear();
+    gamepad.clear();
     acc = 0; last = null;
     dragging = false;
     if (doc.pointerLockElement === canvas) doc.exitPointerLock();
@@ -288,6 +480,8 @@ export function startApp(data, win = window, soundPack = null) {
     pending = { start: false, quit: false, click: false, keys: [], scroll: 0 };
     if (screen instanceof Game) {
       const record = input.take(), level = screen.level.lvNumber;
+      if (!settings.wheel) record.wheel = 0;
+      if (run) run.steps++;
       replay.steps.push(packInput(record));
       screen.step(record);
       if (screen.level.lvNumber !== level) describe();
@@ -328,7 +522,15 @@ export function startApp(data, win = window, soundPack = null) {
     return null;
   }
 
+  let infoShown = '';
+  function showInfo() {
+    if (!settings.hudInfo || !(screen instanceof Game)) { if (infoShown) { info.textContent = ''; infoShown = ''; } return; }
+    const L = screen.level, z = L.plSuperZaps, t = `Enemies left: ${Math.max(0, L.totalCount)} · Superzapper: ${z > 0 ? 'ready' : z === 0 ? 'weak zap left' : 'used'}`;
+    if (t !== infoShown) { info.textContent = t; infoShown = t; }
+  }
+
   function frame(now) {
+    pollPad();
     if (screen && !paused && overlay.hidden) {
       if (last === null) last = now;
       acc += now - last;
@@ -340,14 +542,14 @@ export function startApp(data, win = window, soundPack = null) {
         if (stepScreen() === 'stop') break;
       }
       if (steps >= MAX_STEPS_PER_FRAME) acc = 0;
-      if (steps) draw(true);
+      if (steps) { draw(true); showInfo(); }
     }
     win.requestAnimationFrame(frame);
   }
 
   // ---- controls -------------------------------------------------------------------------------
   primary.addEventListener('click', () => {
-    if (paused) { paused = false; overlay.hidden = true; input.clear(); acc = 0; last = null; unlockAudio(); audio.resume(); canvas.focus(); capture(); describe(); return; }
+    if (paused) { resume(); return; }
     screen = null;
     begin();
   });
@@ -355,6 +557,16 @@ export function startApp(data, win = window, soundPack = null) {
     if (!(screen instanceof Game) || screen.phase !== 'play' || review) return;
     records.saved[modeName()] = screen.saveRecord();
     status.textContent = storage.saveRecords(records) ? `Game saved (${settings.restart ? 'Practice' : 'Arcade'}): level ${screen.level.lvNumber}, score ${screen.hero.score}.` : 'The game could not be saved in this browser.';
+  });
+  // Quick restart: the run ends (progress and statistics count it, as for End game) but its score is
+  // not entered in the table; a new game starts the same way (same level, or the saved game again).
+  restartButton.addEventListener('click', () => {
+    if (!(screen instanceof Game) || !run) return;
+    const again = { level: run.level, saved: run.saved };
+    screen.quit();
+    endRun(screen);
+    toGame(again.level, again.saved);
+    resume();
   });
   endButton.addEventListener('click', () => {
     if (!(screen instanceof Game)) return;
@@ -366,7 +578,25 @@ export function startApp(data, win = window, soundPack = null) {
     stepScreen();
     draw();
   });
-  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores, muted, loudSounds, audioMixing, soundSet, lookSelect, backgroundSelect, reduceFlashSelect, titleSelect]) control.addEventListener('change', readOptions);
+  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores, muted, loudSounds, audioMixing, soundSet, lookSelect, backgroundSelect, reduceFlashSelect, titleSelect,
+    progressionSelect, wheelBox, reverseWheelBox, autofireSelect, padEnabled, hudInfoBox, autoResumeBox, $('mouse-0'), $('mouse-1'), $('mouse-2'), $('pad-fire'), $('pad-zap'), $('pad-pause')]) control.addEventListener('change', () => { readOptions(); showProgress(); });
+  padDeadZone.addEventListener('input', readOptions);
+  for (const b of [0, 1, 2]) for (const a of MOUSE_ACTIONS) { const o = doc.createElement('option'); o.value = a; o.textContent = a === 'none' ? 'Nothing' : ACTION_LABELS[a]; $('mouse-' + b).appendChild(o); }
+  for (const a of PAD_ACTIONS) for (const [i, name] of Object.entries(PAD_BUTTON_NAMES)) { const o = doc.createElement('option'); o.value = i; o.textContent = name; $('pad-' + a).appendChild(o); }
+  presetSelect.addEventListener('change', () => { applyControlPreset(presetSelect.value); controlsStatus.textContent = presetSelect.value === 'custom' ? 'Change keys below.' : 'Keys and mouse buttons set to the ' + presetSelect.value + ' preset.'; });
+  $('restore-controls').addEventListener('click', restoreControls);
+  $('reset-progress').addEventListener('click', () => askConfirm('Forget the Arcade progress (highest level completed)? Scores, saved games and statistics stay.', () => {
+    progress = resetProgress(progress); sessionHighest = 9;
+    status.textContent = storage.saveProgress(progress) ? 'Arcade progress reset: starts up to level 9 again.' : 'Progress reset for now, but could not be stored.';
+    showProgress();
+  }));
+  $('reset-stats').addEventListener('click', () => askConfirm('Reset the statistics? Progress, scores and saved games stay.', () => {
+    progress = resetStats(progress);
+    status.textContent = storage.saveProgress(progress) ? 'Statistics reset.' : 'Statistics reset for now, but could not be stored.';
+    showProgress();
+  }));
+  $('confirm-yes').addEventListener('click', () => { const a = confirmAction; closeConfirm(); if (a) a(); });
+  $('confirm-no').addEventListener('click', () => { closeConfirm(); status.textContent = 'Nothing was reset.'; });
   for (const control of [masterVolume, sfxVolume]) control.addEventListener('input', readOptions);
   for (const control of [glowRange, thicknessRange, particlesRange, trailsRange]) control.addEventListener('input', () => { readOptions(); draw(); });
   if (motionQuery && motionQuery.addEventListener) motionQuery.addEventListener('change', (e) => { display.prefersReducedMotion = e.matches; draw(); });
@@ -385,7 +615,7 @@ export function startApp(data, win = window, soundPack = null) {
     e.preventDefault();
     unlockAudio();
     canvas.focus();
-    if (e.button === 1) { pause('Middle button pressed.'); return; }
+    if (settings.mouseButtons[e.button] === 'pause') { pause('Mouse pause button pressed.', 'user'); return; }
     if (e.button === 0 && doc.pointerLockElement !== canvas) { dragging = true; capture(); }
     if (screen instanceof Game) input.mouseDown(e.button);
   });
@@ -401,42 +631,53 @@ export function startApp(data, win = window, soundPack = null) {
   canvas.addEventListener('wheel', (e) => {
     if (paused || !screen) return;
     e.preventDefault();
+    if (!settings.wheel && screen instanceof Game) return;
     input.wheelNotches(e.deltaMode === 1 ? e.deltaY / 3 : e.deltaY / 100);
   }, { passive: false });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('auxclick', (e) => e.preventDefault());
 
   win.addEventListener('keydown', (e) => {
+    if (capturing) { e.preventDefault(); e.stopPropagation(); captureKey(e); return; }
+    if (resumeTimer && e.code === 'Escape') { win.clearTimeout(resumeTimer); resumeTimer = null; pausedBy = 'user'; text.textContent = 'Staying paused. Select Resume to continue.'; return; }
     if (Object.hasOwn(VOLUME_KEYS, e.key) && !(e.target && /^(INPUT|SELECT)$/.test(e.target.tagName) && e.target.type !== 'checkbox')) {
       e.preventDefault();
       volumeKey(VOLUME_KEYS[e.key]);
       return;
     }
     if (screen && !paused && overlay.hidden) unlockAudio();
-    if (e.code === 'Escape' || e.code === 'KeyP') {
-      if (screen && !paused && overlay.hidden) { e.preventDefault(); pause(e.code === 'KeyP' ? 'P pressed.' : 'Escape pressed.'); }
+    const bound = actionForKey(settings.keys, e.code);
+    // On the name entry every letter types (Highscores.c GetInitials), so only Escape pauses there.
+    const typing = screen instanceof GameOver && !paused && overlay.hidden;
+    if (e.code === 'Escape' || (bound === 'pause' && !typing)) {
+      if (screen && !paused && overlay.hidden) { e.preventDefault(); pause(e.code === 'Escape' ? 'Escape pressed.' : keyLabel(e.code) + ' pressed.', 'user'); }
       return;
     }
     if (!screen || paused || !overlay.hidden) return;
+    // Browser shortcuts (Ctrl, Cmd or Alt with a key) are left to the browser unless the key itself is bound.
+    if ((e.ctrlKey || e.metaKey || e.altKey) && !bound) return;
     if (screen instanceof Game) {
-      if (GAME_KEYS.includes(e.code)) e.preventDefault();
+      if (bound) e.preventDefault();
       if (!e.repeat) input.keyDown(e.code);
       return;
     }
     e.preventDefault();
     if (screen instanceof GameOver) { pending.keys.push(e.key); return; }
     if (e.code === 'KeyQ' || e.code === 'Enter' || e.code === 'NumpadEnter') { pending.quit = true; return; }
-    if (screen instanceof LevelSelect && ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) {   // one level per press (browser addition)
-      pending.scroll += (e.code === 'ArrowRight' || e.code === 'KeyD' ? 1 : -1) * (settings.reverseKeys ? -1 : 1);
+    if (screen instanceof LevelSelect && (bound === 'left' || bound === 'right' || e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {   // one level per press (browser addition)
+      pending.scroll += (bound === 'right' || e.code === 'ArrowRight' ? 1 : -1) * (settings.reverseKeys ? -1 : 1);
       return;
     }
     if (!e.repeat) pending.start = true;           // any other key
   });
   win.addEventListener('keyup', (e) => input.keyUp(e.code));
-  win.addEventListener('blur', () => { if (screen) pause('The window lost focus.'); });
-  doc.addEventListener('visibilitychange', () => { if (doc.hidden && screen) pause('The tab was hidden.'); });
+  win.addEventListener('blur', () => { if (screen) pause('The window lost focus.', 'focus'); });
+  win.addEventListener('focus', () => maybeAutoResume());
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden && screen) pause('The tab was hidden.', 'focus'); else if (!doc.hidden) maybeAutoResume(); });
+  win.addEventListener('gamepadconnected', () => pollPad());
+  win.addEventListener('gamepaddisconnected', () => pollPad());
   doc.addEventListener('pointerlockchange', () => {
-    if (doc.pointerLockElement !== canvas && screen && !paused && overlay.hidden && !captureFailed && !dragging) pause('Mouse capture was released.');
+    if (doc.pointerLockElement !== canvas && screen && !paused && overlay.hidden && !captureFailed && !dragging) pause('Mouse capture was released.', 'capture');
   });
   doc.addEventListener('pointerlockerror', () => { captureFailed = true; });
   win.addEventListener('resize', resize);
@@ -448,7 +689,12 @@ export function startApp(data, win = window, soundPack = null) {
     get mode() { return !screen ? 'panel' : paused ? 'paused' : screen instanceof Game ? (screen.phase === 'over' ? 'over' : 'running') : screen.constructor.name; },
     get replay() { return replay; },
     get captureFailed() { return captureFailed; },
-    get highestLastLevel() { return highestLastLevel; },
+    get highestLastLevel() { return arcadeLimit(progress, sessionHighest, settings.progression); },
+    get sessionHighest() { return sessionHighest; },
+    get progress() { return progress; },
+    get run() { return run; },
+    get pausedBy() { return pausedBy; },
+    gamepad,
     get audioClock() { return audioClock; },
     get brand() { return brand; },
     records, settings, review, input, pause, audio, display, storageProblems: storage.problems,
@@ -457,6 +703,7 @@ export function startApp(data, win = window, soundPack = null) {
   settingsToForm();
   readOptions();
   showAudioState();
+  showProgress();
   resize();
   showPanel('Arashi Redux', review
     ? `Review start: level ${review.level}${review.seed !== null ? ', seed ' + review.seed : ''}. Goes straight into the game; scores and progress are not recorded.`

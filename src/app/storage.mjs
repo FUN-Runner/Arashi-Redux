@@ -3,13 +3,17 @@
 // Nothing is sent anywhere. A record that cannot be read is kept under a ".corrupt" key and the
 // defaults are used instead.
 import { checkRecords, checkSettings } from '../shell/records.mjs';
+import { checkProgress } from '../shell/progress.mjs';
 
-export const SETTINGS_KEY = 'arashi-redux.settings.v5';
+export const SETTINGS_KEY = 'arashi-redux.settings.v6';
 // Older keys, newest first. They are read once when there is no current record and left in place,
 // so an older build on the same site (the preview) still finds its own settings.
-export const PREVIOUS_SETTINGS_KEYS = ['arashi-redux.settings.v4', 'arashi-redux.settings.v3', 'arashi-redux.settings.v2'];
+export const PREVIOUS_SETTINGS_KEYS = ['arashi-redux.settings.v5', 'arashi-redux.settings.v4', 'arashi-redux.settings.v3', 'arashi-redux.settings.v2'];
 export const LEGACY_SETTINGS_KEY = 'arashi-redux.controls.v1';
 export const RECORDS_KEY = 'arashi-redux.records.v1';
+// Arcade progress and statistics (M4A): a key of their own, so older builds sharing the score tables
+// never overwrite them.
+export const PROGRESS_KEY = 'arashi-redux.progress.v1';
 
 function read(store, key) {
   try {
@@ -62,6 +66,16 @@ export class Storage {
   }
 
   saveRecords(records) { return write(this.store, RECORDS_KEY, records); }
+
+  loadProgress() {
+    const { value, corrupt } = read(this.store, PROGRESS_KEY);
+    if (corrupt !== undefined && corrupt !== null) this.keepCorrupt(PROGRESS_KEY, corrupt);
+    const { progress, problems } = checkProgress(value);
+    this.problems.push(...problems);
+    return progress;
+  }
+
+  saveProgress(progress) { return write(this.store, PROGRESS_KEY, progress); }
 
   keepCorrupt(key, text) {
     this.problems.push(key + ': unreadable, kept as ' + key + '.corrupt');

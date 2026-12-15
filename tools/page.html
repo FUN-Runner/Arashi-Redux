@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — Classic (M3C build)</title>
+<title>Arashi Redux — Classic (M4A review build)</title>
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -23,13 +23,21 @@ dt{color:var(--ink)}dd{margin:0;color:var(--dim)}
 label{display:flex;gap:.4rem;align-items:center;font-size:.9rem;color:var(--dim)}
 button,select{font:inherit;color:var(--ink);background:#1a2130;border:1px solid #47516a;padding:.4rem .7rem}
 button:disabled{opacity:.5}
-fieldset{border:0;padding:0;margin:.75rem 0}
+[hidden]{display:none !important}
+fieldset{border:1px solid var(--edge);padding:.4rem .75rem .6rem;margin:.75rem 0;min-width:0}
+select{max-width:100%}
+label{flex-wrap:wrap;max-width:100%}
+legend{color:var(--ink);font-weight:600;padding:0 .3rem}
+table.keys{border-collapse:collapse;font-size:.85rem;margin:.4rem 0}
+table.keys th,table.keys td{padding:.15rem .5rem;text-align:left;color:var(--dim)}
+table.keys button{min-width:7rem}
+#info{color:var(--accent)}
 fieldset:disabled{opacity:.6}
 input[type=range]{width:7rem;accent-color:var(--accent)}
 #audio-state{font-size:.8rem;color:var(--dim)}
 #status{color:var(--accent);min-height:1.2em}
 #primary{background:var(--accent);color:#111;border-color:var(--accent);font-weight:600;padding:.5rem 1.4rem;letter-spacing:.06em}
-button:focus-visible,select:focus-visible{outline:2px solid #8bd5ff;outline-offset:2px}
+button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid #8bd5ff;outline-offset:2px}
 details{margin-top:.75rem;font-size:.85rem;color:var(--dim)}
 summary{cursor:pointer;color:var(--ink)}
 pre{white-space:pre-wrap;font-size:.75rem;max-height:14rem;overflow:auto;border:1px solid var(--edge);padding:.5rem}
@@ -41,45 +49,111 @@ a{color:#8bd5ff}
 <div id="stage">
   <canvas id="screen" width="640" height="480" tabindex="0" aria-label="Arashi playfield"></canvas>
   <div id="overlay">
-    <div id="panel" role="dialog" aria-labelledby="panel-heading">
+    <div id="panel" role="dialog" aria-modal="true" aria-labelledby="panel-heading" aria-describedby="panel-text">
       <h1 id="panel-heading">Arashi Redux</h1>
       <p id="panel-text"></p>
       <div class="row"><button id="primary" type="button">Start</button>
         <button id="save-game" type="button" hidden>Save game</button>
+        <button id="restart-game" type="button" hidden>Restart</button>
         <button id="end-game" type="button" hidden>End game</button></div>
       <p id="status" role="status"></p>
       <dl>
-        <dt>Move</dt><dd>Mouse (captured on Start; or hold the left button and drag), wheel, A / D or arrow keys (right = clockwise)</dd>
-        <dt>Fire</dt><dd>Left button or Space (hold for repeat fire)</dd>
-        <dt>Superzapper</dt><dd>Right button or E (once per level, then one weak zap)</dd>
-        <dt>Pause</dt><dd>P, Escape or middle button. Also pauses when the window loses focus.</dd>
-        <dt>Title / level select</dt><dd>Click or any key: on. Q or Return: back. Level select also scrolls with the mouse, wheel or arrow keys.</dd>
-        <dt>High score</dt><dd>Type up to five letters, or turn the letter ring with the mouse or wheel and click; Return finishes.</dd>
+        <dt>Move</dt><dd>Mouse (captured on Start; or hold the left button and drag), wheel, keys or gamepad (stick or D-pad). "Right" turns clockwise, as in the original.</dd>
+        <dt>Fire, superzapper, pause</dt><dd>See Controls below (defaults: Space / left button, E / right button, P / middle button). Escape always pauses. Holding fire repeats, as in the original.</dd>
+        <dt>Title / level select</dt><dd>Click, any key or A: on. Q, Return or B: back. Level select scrolls with the mouse, wheel, left / right keys or D-pad.</dd>
+        <dt>High score</dt><dd>Type up to five letters, or turn the letter ring (mouse, wheel or D-pad) and click or press A; B deletes; Return or Start finishes.</dd>
         <dt>Volume</dt><dd>- and + (as in the original), or the sound settings below.</dd>
-        <dt>Display</dt><dd>Look: Classic is the original renderer; Redux adds glow, line weight, particles and optional trails. The background and the title are separate choices. "Original look" gives the exact 1.1.1 presentation (Classic, black, original title). Reduce flashing never hides anything; it only changes how fast colours may change. It is not a guarantee for photosensitive players.</dd>
+        <dt>Display</dt><dd>Look: Classic is the original renderer; Redux adds glow, line weight, particles and optional trails. The background and the title are separate choices. "Original look" gives the exact 1.1.1 presentation. Reduce flashing never hides anything; it only changes how fast colours may change. It is not a guarantee for photosensitive players.</dd>
       </dl>
-      <fieldset id="shell-options" class="row">
-        <label>Game <select id="game-mode">
-          <option value="0">Arcade (original default)</option>
-          <option value="1">Practice: start on any odd level, counters shown, own score table</option>
-        </select></label>
-        <label><input id="fuse-scores" type="checkbox" checked> Show Fuseball scores</label>
+      <fieldset id="shell-options">
+        <legend>Game</legend>
+        <div class="row">
+          <label>Mode <select id="game-mode">
+            <option value="0">Arcade (original default)</option>
+            <option value="1">Practice: start on any odd level, counters shown, own score table</option>
+          </select></label>
+          <label><input id="fuse-scores" type="checkbox" checked> Show Fuseball scores</label>
+        </div>
+        <div class="row">
+          <label>Arcade progress <select id="progression">
+            <option value="saved">Remember the highest level completed (default)</option>
+            <option value="session">Original: last game only, forgotten when the page closes</option>
+          </select></label>
+          <button id="reset-progress" type="button">Reset Arcade progress…</button>
+          <button id="reset-stats" type="button">Reset statistics…</button>
+        </div>
+        <div class="row" id="confirm-row" hidden>
+          <span id="confirm-text"></span>
+          <button id="confirm-yes" type="button">Yes, reset</button>
+          <button id="confirm-no" type="button">Cancel</button>
+        </div>
+        <p id="progress-text" class="hint"></p>
       </fieldset>
-      <div class="row">
-        <label>Mouse <select id="mouse-mode">
-          <option value="right-clockwise">Rotary: right turns clockwise (original default)</option>
-          <option value="left-clockwise">Rotary: left turns clockwise</option>
-          <option value="up-clockwise">Rotary: up turns clockwise</option>
-          <option value="down-clockwise">Rotary: down turns clockwise</option>
-          <option value="directional">Directional: ship follows the mouse (easier)</option>
-        </select></label>
-        <label>Sensitivity <select id="sensitivity">
-          <option value="2">Very low</option><option value="3">Low</option>
-          <option value="4" selected>Medium (original default)</option><option value="7">High</option>
-        </select></label>
-        <label><input id="reverse-keys" type="checkbox"> Reverse keys and wheel</label>
-      </div>
+      <fieldset id="control-options">
+        <legend>Controls</legend>
+        <div class="row">
+          <label>Keys <select id="control-preset">
+            <option value="modern">Modern: arrows or A / D, Space fire, E zap, P pause (default)</option>
+            <option value="original">Original: Z right, Shift left, comma fire, Space zap</option>
+            <option value="custom">Custom</option>
+          </select></label>
+          <button id="restore-controls" type="button">Restore default controls</button>
+        </div>
+        <table id="key-table" class="keys">
+          <caption class="hint">Change: press the key you want (Escape cancels). A key can do one thing; taking it moves it here.</caption>
+          <thead><tr><th scope="col">Action</th><th scope="col">Key 1</th><th scope="col">Key 2</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="row">
+          <label>Left button <select id="mouse-0" data-button="0"></select></label>
+          <label>Middle button <select id="mouse-1" data-button="1"></select></label>
+          <label>Right button <select id="mouse-2" data-button="2"></select></label>
+        </div>
+        <div class="row">
+          <label>Mouse <select id="mouse-mode">
+            <option value="right-clockwise">Rotary: right turns clockwise (original default)</option>
+            <option value="left-clockwise">Rotary: left turns clockwise</option>
+            <option value="up-clockwise">Rotary: up turns clockwise</option>
+            <option value="down-clockwise">Rotary: down turns clockwise</option>
+            <option value="directional">Directional: ship follows the mouse (easier)</option>
+          </select></label>
+          <label>Sensitivity <select id="sensitivity">
+            <option value="2">Very low</option><option value="3">Low</option>
+            <option value="4" selected>Medium (original default)</option><option value="7">High</option>
+          </select></label>
+        </div>
+        <div class="row">
+          <label><input id="reverse-keys" type="checkbox"> Reverse left / right keys and gamepad</label>
+          <label><input id="wheel" type="checkbox" checked> Wheel moves the ship</label>
+          <label><input id="reverse-wheel" type="checkbox"> Reverse the wheel</label>
+          <label>Autofire <select id="autofire">
+            <option value="off">Off (default)</option>
+            <option value="toggle">Toggle: press fire to start or stop firing</option>
+            <option value="always">Always: fire whenever possible</option>
+          </select></label>
+        </div>
+        <p id="controls-status" class="hint" role="status"></p>
+      </fieldset>
+      <fieldset id="pad-options">
+        <legend>Gamepad</legend>
+        <div class="row">
+          <label><input id="pad-enabled" type="checkbox" checked> Use a gamepad</label>
+          <label>Dead zone <input id="pad-dead-zone" type="range" min="0.05" max="0.9" step="0.05" value="0.3"></label>
+          <label>Fire <select id="pad-fire" data-action="fire"></select></label>
+          <label>Superzapper <select id="pad-zap" data-action="zap"></select></label>
+          <label>Pause <select id="pad-pause" data-action="pause"></select></label>
+        </div>
+        <p id="pad-status" class="hint" role="status">No gamepad found. Press a button on it to wake it.</p>
+      </fieldset>
+      <fieldset id="play-options">
+        <legend>Play and accessibility</legend>
+        <div class="row">
+          <label><input id="hud-info" type="checkbox"> Show enemies left and superzapper state below the screen</label>
+          <label><input id="auto-resume" type="checkbox"> Resume by itself one second after the window comes back (pausing by hand still needs Resume)</label>
+        </div>
+      </fieldset>
       <fieldset id="display-options" class="row">
+        <legend>Display</legend>
         <label>Look <select id="look">
           <option value="classic">Classic: hard vectors (original)</option>
           <option value="redux">Redux: enhanced vectors</option>
@@ -109,6 +183,7 @@ a{color:#8bd5ff}
         <button id="preset-default" type="button">Default look</button>
       </fieldset>
       <fieldset id="sound-options" class="row">
+        <legend>Sound</legend>
         <label>Master <input id="master-volume" type="range" min="0" max="100" step="1" value="70"></label>
         <label>Effects <input id="sfx-volume" type="range" min="0" max="100" step="1" value="100"></label>
         <label><input id="muted" type="checkbox"> Mute</label>
@@ -137,7 +212,7 @@ a{color:#8bd5ff}
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span>M3C build · not the finished game</span></footer>
+<footer><span id="note"></span><span id="info" aria-live="off"></span><span>M4A review build · not the finished game</span></footer>
 <script>
 __SCRIPT__
 </script>

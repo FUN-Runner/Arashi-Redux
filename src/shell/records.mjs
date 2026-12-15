@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Score tables, saved games and settings: validation and defaults, independent of any storage.
 // The defaults are the shipped resources: SCOR 128 / 129 (tables), SVGM 128 / 129 (saved games).
+import { presetBindings, validKeys, validMouse, validPad, DEFAULT_PAD, PRESETS } from '../app/bindings.mjs';
 
 export const RECORDS_VERSION = 1;
-export const SETTINGS_VERSION = 5;
+export const SETTINGS_VERSION = 6;
+export const AUTOFIRE_NAMES = ['off', 'toggle', 'always'];
+export const PROGRESSION_NAMES = ['saved', 'session'];
 export const AUDIO_MIXING = ['classic', 'layered'];
 export const SOUND_SET_NAMES = ['original', 'authored'];
 export const LOOK_NAMES = ['classic', 'redux'];
@@ -32,6 +35,16 @@ export function defaultSettings() {
     // reduced-motion setting unless set. explicit: the display settings the player has chosen; every
     // other display setting follows the current defaults, so a later change of default reaches it.
     ...visualDefaults(), explicit: [],
+    // Controls and play (M4A). The original rotary mouse default and the M1 keys are kept.
+    ...controlDefaults(),
+  };
+}
+
+export function controlDefaults() {
+  const b = presetBindings('modern');
+  return {
+    controlPreset: 'modern', keys: b.keys, mouseButtons: b.mouse, wheel: true, reverseWheel: false,
+    pad: { ...DEFAULT_PAD, buttons: { ...DEFAULT_PAD.buttons } }, autofire: 'off', progression: 'saved', autoResume: false, hudInfo: false,
   };
 }
 
@@ -90,6 +103,8 @@ export function checkSettings(raw) {
   if (raw.version === undefined || raw.version === 1 || raw.version === 2) { migrated = true; Object.assign(src, audioDefaults(def)); }
   if (raw.version === undefined || raw.version === 1 || raw.version === 2 || raw.version === 3) { migrated = true; Object.assign(src, visualDefaults(), { explicit: [] }); }
   else if (raw.version === 4) { migrated = true; src.explicit = VISUAL_KEYS.filter((k) => raw[k] !== undefined && raw[k] !== V4_VISUAL_DEFAULTS[k]); }
+  // Up to version 5, "Reverse keys and wheel" was one box: it now sets both reversals.
+  if (raw.version === undefined || (raw.version >= 1 && raw.version <= 5)) { migrated = true; Object.assign(src, controlDefaults(), { reverseWheel: !!raw.reverseKeys }); }
   else if (raw.version !== SETTINGS_VERSION) { problems.push('settings: unknown version'); return { settings: def, problems, migrated: false }; }
   const out = { ...def };
   if (MOUSE_MODE_NAMES.includes(src.mouseMode)) out.mouseMode = src.mouseMode; else if (src.mouseMode !== undefined) problems.push('settings.mouseMode');
@@ -101,6 +116,16 @@ export function checkSettings(raw) {
   for (const k of ['muted', 'loudSounds']) if (typeof src[k] === 'boolean') out[k] = src[k]; else problems.push('settings.' + k);
   if (AUDIO_MIXING.includes(src.audioMixing)) out.audioMixing = src.audioMixing; else problems.push('settings.audioMixing');
   if (SOUND_SET_NAMES.includes(src.soundSet)) out.soundSet = src.soundSet; else if (src.soundSet !== undefined) problems.push('settings.soundSet');
+  // Controls and play.
+  if (['modern', 'original', 'custom'].includes(src.controlPreset)) out.controlPreset = src.controlPreset; else problems.push('settings.controlPreset');
+  if (validKeys(src.keys)) out.keys = Object.fromEntries(Object.entries(src.keys).map(([a, l]) => [a, [...l]])); else problems.push('settings.keys');
+  if (validMouse(src.mouseButtons)) out.mouseButtons = { 0: src.mouseButtons[0], 1: src.mouseButtons[1], 2: src.mouseButtons[2] }; else problems.push('settings.mouseButtons');
+  if (validPad(src.pad)) out.pad = { enabled: src.pad.enabled, deadZone: src.pad.deadZone, buttons: { ...src.pad.buttons } }; else problems.push('settings.pad');
+  for (const k of ['wheel', 'reverseWheel', 'autoResume', 'hudInfo']) if (typeof src[k] === 'boolean') out[k] = src[k]; else problems.push('settings.' + k);
+  if (AUTOFIRE_NAMES.includes(src.autofire)) out.autofire = src.autofire; else problems.push('settings.autofire');
+  if (PROGRESSION_NAMES.includes(src.progression)) out.progression = src.progression; else problems.push('settings.progression');
+  if (out.controlPreset !== 'custom' && problems.some((p) => p === 'settings.keys' || p === 'settings.mouseButtons')) out.controlPreset = 'modern';
+
   // Display: only chosen values are kept; the rest take the current defaults.
   const explicit = Array.isArray(src.explicit) ? src.explicit.filter((k, i, a) => VISUAL_KEYS.includes(k) && a.indexOf(k) === i) : [];
   if (src.explicit !== undefined && !Array.isArray(src.explicit)) problems.push('settings.explicit');
