@@ -14,12 +14,55 @@ export function playing(opts = {}) {
   return game;
 }
 
+// Remove every enemy still owed on the level (Flippers and Tankers) and stop new Spikers.
+export function clearRoster(game) {
+  game.level.flCount = 0;
+  for (const t of game.level.tk) t.count = 0;
+  game.level.spProb = 0;
+  game.level.totalCount = 0;
+}
+
 // A game in play with no enemies owed, for testing the player alone.
 export function quiet(opts = {}) {
   const game = playing(opts);
-  game.level.flCount = 0;
+  clearRoster(game);
   game.level.totalCount = 99;       // never equals edgeCount, so the level does not end
   return game;
+}
+
+// Put a Tanker on the field in a lane.
+export function placeTanker(game, { lane, depth = 60, type = 0, slot = 0 }) {
+  const t = game.tankers[slot];
+  Object.assign(t, { state: ACTIVE, tanktype: type, lane, levelF: depth << 16 });
+  game.activeTankers = game.tankers.filter((x) => x.state !== INACTIVE).length;
+  game.activeTypes[type] = game.tankers.filter((x) => x.state !== INACTIVE && x.tanktype === type).length;
+  return t;
+}
+
+// Test pilot for whole levels: in play it follows the Flipper or Tanker nearest the rim; in the
+// ride (and the spike warning before it) it goes to the lane with the shortest spike. Always fires.
+export function pilotInput(game) {
+  const inp = input({ button: true }), n = game.grid.numsegs, H = game.hero;
+  let target = null;
+  if (game.phase === 'play') {
+    let best = Infinity;
+    for (const f of game.flippers) if (f.state === ACTIVE && f.levelF < best) { best = f.levelF; target = f.lane; }
+    for (const t of game.tankers) if (t.state === ACTIVE && t.levelF < best) { best = t.levelF; target = t.lane; }
+  } else if (game.phase === 'fly' || game.phase === 'spikemsg') {
+    let best = -1, bestDistance = Infinity;
+    for (let i = 0; i < n; i++) {
+      let d = Math.abs(i - H.lane);
+      if (game.grid.wraps) d = Math.min(d, n - d);
+      const top = Math.min(game.spikers[i].top, 121);
+      if (top > best || (top === best && d < bestDistance)) { best = top; bestDistance = d; target = i; }
+    }
+  }
+  if (target !== null) {
+    let d = target - H.lane;
+    if (game.grid.wraps) { if (d > n / 2) d -= n; if (d < -n / 2) d += n; }
+    if (d > 0) inp.right = true; else if (d < 0) inp.left = true;
+  }
+  return inp;
 }
 
 // Put a Flipper on the field. depth 0 is the near rim.

@@ -1,5 +1,7 @@
 # M1 — classic vertical slice: what it is, what it is not
 
+> Later milestone: docs/M2A_FIDELITY.md adds Tankers, Spikers and spikes, and replaces uncertain rule 1 below with evidence from the shipped binary. This file describes the M1 build (`dist/m1-index.html` on later branches).
+
 Branch `feature/m1-classic-vertical-slice`, built on the validated M0 head. Runnable build: open `dist/index.html` in a desktop browser (no server, no network). Rebuild with `node tools/build.mjs`.
 
 The slice is a translation of the original C, not a new design. Each JavaScript method keeps the name of the C function it comes from so a rule can be checked against the source. Baseline data is the shipped 1.1.1 data (docs/M0_VALIDATION.md). Baseline code is the 1.1d2 source archive; whether that source matches the shipped binary is still unproven.

@@ -32,8 +32,8 @@ See docs/SOURCES.md. Use other projects for browser-conversion convenience, neve
 ## Engineering / QA
 Proposed modular JS source with reproducible single-file index.html distribution, Canvas 2D initially, fixed-step seeded simulation with timestep validated against original, renderer separate from state, versioned save schema, local test runner and tuning/reference docs. Test deterministic replay, frame-rate independence, focus pause, held input, open vs closed rims, lane boundaries, collision, score/life rules, settings and save migration. Test browser play manually before release.
 
-## M1 classic slice (review build, not a release)
-Open `dist/index.html` in a desktop browser. Source in `src/`, build with `node tools/build.mjs`, tests with `node --test tests/`. Scope, known gaps and test results: docs/M1_FIDELITY.md.
+## Classic slice (review builds, not a release)
+Open `dist/index.html` in a desktop browser: Flippers, Tankers, Spikers and spikes; levels 1 to 10 have their original roster (M2A, docs/M2A_FIDELITY.md). `dist/m1-index.html` is the unchanged M1 build (Flippers only, docs/M1_FIDELITY.md), kept for play assessment. Source in `src/`, build with `node tools/build.mjs`, tests with `node --test tests/*.test.mjs`.
 
 ## PMO operating cadence (owner-approved)
 Continue routine research, implementation, testing, documentation and review without requesting permission at each checkpoint. Stop for owner decisions, visual/play-feel acceptance where human judgment is required, or genuine blockers. Never imply unattended/background execution. Keep review branches and evidence current; no release/deployment without authorization.

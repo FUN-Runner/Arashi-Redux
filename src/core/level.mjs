@@ -3,8 +3,10 @@
 // Copyright (c) 1991-1993 Juri Munkki (MIT). Values come from the original game script.
 import { ArashiScript } from './script.mjs';
 
-// C stores the script's doubles into int and long fields by truncation. A NaN result
-// (FlipTankCount on levels 1, 17, 33...) is taken as 0; see docs/M1_FIDELITY.md.
+// The shipped code stores the script's values into int and long fields by truncation toward zero
+// (SANE FTINTX, then FX2I or FX2L). No value of the shipped script is NaN or infinite at this
+// point: the one candidate, FlipTankCount on levels 1, 17, 33..., is minus infinity from pow and
+// becomes 0 through "min 0". The guard is for edited scripts only.
 function toInt(value) { return Number.isFinite(value) ? Math.trunc(value) : 0; }
 
 export function createLevelScript(data, random) {
@@ -26,19 +28,25 @@ export function loadLevel(script, number) {
     flPoints: ev('iFlipperPoints'), flCount: ev('iFlipperCount'), flProb: ev('iFlipperProb'),
     flSpeed: ev('iFlipperSpeed'), flRot: ev('iFlipperRot'), flColor: ev('iFlipperColor'),
     tk: [tank(0), tank(1), tank(2)],
-    fuCount: ev('iFuseCount'), puCount: ev('iPulsarCount'), spProb: ev('iSpikerProb'),
+    fuCount: ev('iFuseCount'), puCount: ev('iPulsarCount'),
+    spPoints: ev('iSpikerPoints'), spProb: ev('iSpikerProb'), spSpeed: ev('iSpikerSpeed'), spStart: ev('iSpikerStart'),
+    spTop: ev('iSpikerTop'), spPlasma: ev('iSpikerPlasma'), spPlSpeed: ev('iSpikerPlSpeed'), spPlPoints: ev('iSpikerPlPoints'),
+    spSpikePoints: ev('iSpikerSpikePoints'), spColor: [0, 1, 2].map((n) => ev(`iSpikerColor[${n}]`)),
     boredomCount: ev('iBoredomCount'), boredProb: ev('iBoredProb'), endTimer: ev('iEndTimer'),
     showSpikesMsg: ev('iShowSpikesMsg'), doomsday: ev('iDoomsday'),
     allowArcadeRestart: ev('iAllowArcadeRestart'),
     activeCount: 0, totalCount: 0, starCount: 0, edgeCount: 0, probIncrease: 0,
   };
-  // What the original would also send on this level but this slice does not simulate yet.
+  // What the original would also send on this level but is not simulated yet: Fuseballs,
+  // Pulsars and the Tankers that carry them. Flippers, Flipper Tankers and Spikers are simulated.
   level.omitted = {
-    tankers: level.tk.reduce((n, t) => n + Math.max(0, t.count), 0),
-    fuseballs: Math.max(0, level.fuCount), pulsars: Math.max(0, level.puCount), spikers: level.spProb > 0,
+    fuseTankers: Math.max(0, level.tk[1].count), pulsarTankers: Math.max(0, level.tk[2].count),
+    fuseballs: Math.max(0, level.fuCount), pulsars: Math.max(0, level.puCount),
   };
-  // M1 simulates Flippers only, so only they count toward clearing the level.
-  // Original: totalCount = flCount + fuCount + puCount + all tanker counts.
-  level.totalCount = level.flCount;
+  level.tk[1].count = 0;
+  level.tk[2].count = 0;
+  // Original: totalCount = flCount + fuCount + puCount + all tanker counts. Enemies that are not
+  // simulated cannot be destroyed, so they are left out of the count.
+  level.totalCount = level.flCount + level.tk[0].count;
   return level;
 }

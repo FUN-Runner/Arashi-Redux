@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, HeroPlaying, HeroFlying, HeroDropping, STEP_MS, MAXLIVES, FREE_LIFE_SCORE } from '../src/core/game.mjs';
 import { DEPTH } from '../src/core/grid.mjs';
-import { data, playing, quiet, placeFlipper, input, botInput, runUntil, ACTIVE, INACTIVE } from './helpers.mjs';
+import { data, playing, quiet, placeFlipper, clearRoster, input, botInput, runUntil, ACTIVE, INACTIVE } from './helpers.mjs';
 
 test('one step is three system ticks, about a twentieth of a second', () => {
   assert.ok(Math.abs(STEP_MS - 49.875) < 0.001);
@@ -56,11 +56,12 @@ test('the level also ends when every remaining Flipper sits on the rim', () => {
 test('the start bonus is paid once, after the first level cleared', () => {
   const g = playing({ seed: 4, startLevel: 3 });
   assert.equal(g.level.lvStBonus, 2000);
-  g.level.flCount = 0; g.level.totalCount = 0;
+  clearRoster(g);
   runUntil(g, (x) => x.phase === 'intro');
   assert.equal(g.hero.score, 2000 + 100);
   runUntil(g, (x) => x.phase === 'play');
-  g.level.flCount = 0; g.level.totalCount = 0;
+  clearRoster(g);
+  for (const sp of g.spikers) sp.top = 120;                 // level 4 starts with short spikes; keep the ride clear
   runUntil(g, (x) => x.phase === 'intro');
   assert.equal(g.hero.score, 2100 + 100, 'only the level bonus the second time');
 });
