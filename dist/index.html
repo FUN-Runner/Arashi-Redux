@@ -16,6 +16,7 @@ canvas{display:block;width:100%;height:100%;background:#000;outline:none;touch-a
 #panel{max-width:34rem;width:100%;background:var(--panel);border:1px solid var(--edge);padding:1.25rem 1.5rem;max-height:100%;overflow:auto}
 h1{font-size:1.25rem;letter-spacing:.12em;text-transform:uppercase;margin:0 0 .5rem;color:var(--accent);font-weight:600}
 p{margin:.5rem 0;color:var(--dim)}
+.hint{font-size:.8rem}
 dl{display:grid;grid-template-columns:auto 1fr;gap:.15rem 1rem;margin:.75rem 0;font-size:.9rem}
 dt{color:var(--ink)}dd{margin:0;color:var(--dim)}
 .row{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:.75rem 0}
@@ -39,22 +40,26 @@ a{color:#8bd5ff}
       <p id="panel-text"></p>
       <div class="row"><button id="primary" type="button">Start</button></div>
       <dl>
-        <dt>Move</dt><dd>Mouse (captured on Start; or hold the left button and drag), wheel, A / D or arrow keys</dd>
+        <dt>Move</dt><dd>Mouse (captured on Start; or hold the left button and drag), wheel, A / D or arrow keys (right = clockwise)</dd>
         <dt>Fire</dt><dd>Left button or Space (hold for repeat fire)</dd>
         <dt>Superzapper</dt><dd>Right button or E (once per level, then one weak zap)</dd>
         <dt>Pause</dt><dd>P, Escape or middle button. Also pauses when the window loses focus.</dd>
       </dl>
       <div class="row">
         <label>Mouse <select id="mouse-mode">
-          <option value="horizontal">Left / right (original default)</option>
-          <option value="rim">Follow the rim (original "relative")</option>
-          <option value="vertical">Up / down</option>
+          <option value="right-clockwise">Rotary: right turns clockwise (original default)</option>
+          <option value="left-clockwise">Rotary: left turns clockwise</option>
+          <option value="up-clockwise">Rotary: up turns clockwise</option>
+          <option value="down-clockwise">Rotary: down turns clockwise</option>
+          <option value="directional">Directional: ship follows the mouse (easier)</option>
         </select></label>
         <label>Sensitivity <select id="sensitivity">
           <option value="2">Very low</option><option value="3">Low</option>
           <option value="4" selected>Medium (original default)</option><option value="7">High</option>
         </select></label>
+        <label><input id="reverse-keys" type="checkbox"> Reverse keys and wheel</label>
       </div>
+      <p class="hint">Rotary control works like an arcade spinner: "clockwise" is leftward along the bottom of the field, where the ship starts. If left and right feel swapped, pick "left turns clockwise" (and tick Reverse for the keys) or use Directional.</p>
       <details>
         <summary>Credits and licences</summary>
         <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
@@ -2442,8 +2447,26 @@ const DEFAULT_KEYS = {
   left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], fire: ['Space'], zap: ['KeyE'],
 };
 
+// The mouse settings of the original options dialog. Its default is the "rotary controller":
+// one mouse axis turns the ship around the field like an arcade spinner, so "right = clockwise"
+// moves the ship leftward wherever the rim runs along the bottom of the screen (where the ship
+// starts). The manual suggests the directional setting for casual players.
+const MOUSE_MODES = {
+  'right-clockwise': { absMove: true, rotationType: 0 },    // original default
+  'left-clockwise': { absMove: true, rotationType: 1 },
+  'up-clockwise': { absMove: true, rotationType: 2 },
+  'down-clockwise': { absMove: true, rotationType: 3 },
+  directional: { absMove: false, rotationType: 0 },         // the ship follows the mouse along the rim
+};
+
 class InputState {
-  constructor(keys = DEFAULT_KEYS) { this.keys = keys; this.clear(); }
+  constructor(keys = DEFAULT_KEYS) {
+    this.keys = keys;
+    // Browser addition: swap the left and right keys and the wheel direction. In the original the
+    // "right" key always means clockwise, whatever the mouse setting.
+    this.reverseKeys = false;
+    this.clear();
+  }
 
   // Drop everything held or pending. Called on pause, focus loss and resume.
   clear() {
@@ -2471,9 +2494,11 @@ class InputState {
     const input = emptyInput(), any = (list) => list.some((code) => this.held.has(code));
     input.mx = Math.trunc(this.mx) + 0; this.mx -= input.mx;   // "+ 0" turns -0 into 0
     input.my = Math.trunc(this.my) + 0; this.my -= input.my;
-    input.wheel = Math.trunc(this.wheel) + 0; this.wheel -= input.wheel;
-    input.left = any(this.keys.left);
-    input.right = any(this.keys.right);
+    const wheel = Math.trunc(this.wheel) + 0;
+    this.wheel -= wheel;
+    input.wheel = this.reverseKeys ? -wheel + 0 : wheel;
+    input.left = any(this.reverseKeys ? this.keys.right : this.keys.left);
+    input.right = any(this.reverseKeys ? this.keys.left : this.keys.right);
     input.fire = any(this.keys.fire);
     input.button = this.button;
     input.buttonDown = this.buttonDown; this.buttonDown = false;
@@ -2524,16 +2549,33 @@ function startApp(data, win = window) {
   const doc = win.document, $ = (id) => doc.getElementById(id);
   const canvas = $('screen'), ctx = canvas.getContext('2d');
   const overlay = $('overlay'), heading = $('panel-heading'), text = $('panel-text'), primary = $('primary');
-  const note = $('note'), modeSelect = $('mouse-mode'), sensSelect = $('sensitivity');
+  const note = $('note'), modeSelect = $('mouse-mode'), sensSelect = $('sensitivity'), reverseKeys = $('reverse-keys');
+  const SETTINGS_KEY = 'arashi-redux.controls.v1';
   const params = new URLSearchParams(win.location.search);
   const input = new InputState(), clock = new StepClock(STEP_MS);
   const options = { ...DEFAULT_OPTIONS };
   let game = null, mode = 'title', dragging = false, captureFailed = false, replay = null;
 
+  // Control choices are remembered in this browser; nothing else is stored.
+  function loadSettings() {
+    try {
+      const saved = JSON.parse(win.localStorage.getItem(SETTINGS_KEY) || 'null');
+      if (!saved) return;
+      if (MOUSE_MODES[saved.mouseMode]) modeSelect.value = saved.mouseMode;
+      if ([2, 3, 4, 7].includes(saved.sensitivity)) sensSelect.value = String(saved.sensitivity);
+      reverseKeys.checked = saved.reverseKeys === true;
+    } catch { /* storage unavailable or unreadable: keep the defaults */ }
+  }
+  function saveSettings() {
+    try {
+      win.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ mouseMode: modeSelect.value, sensitivity: Number(sensSelect.value), reverseKeys: reverseKeys.checked }));
+    } catch { /* storage unavailable */ }
+  }
+
   function readOptions() {
-    options.absMove = modeSelect.value !== 'rim';
-    options.rotationType = modeSelect.value === 'vertical' ? 2 : 0;
+    Object.assign(options, MOUSE_MODES[modeSelect.value] || MOUSE_MODES['right-clockwise']);
     options.sensitivity = Number(sensSelect.value);
+    input.reverseKeys = reverseKeys.checked;
     if (game) {
       Object.assign(game.options, options);
       replay.optionChanges.push({ step: replay.steps.length, options: { ...options } });
@@ -2632,8 +2674,7 @@ function startApp(data, win = window) {
   primary.addEventListener('click', () => {
     if (mode === 'paused') run(); else newGame();
   });
-  modeSelect.addEventListener('change', readOptions);
-  sensSelect.addEventListener('change', readOptions);
+  for (const control of [modeSelect, sensSelect, reverseKeys]) control.addEventListener('change', () => { readOptions(); saveSettings(); });
 
   canvas.addEventListener('mousedown', (e) => {
     if (mode !== 'running') return;
@@ -2689,6 +2730,7 @@ function startApp(data, win = window) {
     input, pause,
   };
 
+  loadSettings();
   readOptions();
   resize();
   showPanel('Arashi Redux', 'Classic slice for review: original fields, ship, shots, Flippers, Tankers, Spikers and spikes at the original 20 steps per second. Levels 1 to 10 have their full original enemy roster.', 'Start');

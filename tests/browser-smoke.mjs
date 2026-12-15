@@ -130,9 +130,19 @@ if (s.zaps === 1) {
 
 // Options take effect in the running game.
 await page.keyboard.press('KeyP');
-await page.selectOption('#mouse-mode', 'rim'); await page.selectOption('#sensitivity', '7');
+await page.selectOption('#mouse-mode', 'directional'); await page.selectOption('#sensitivity', '7');
 ok(await page.evaluate(() => { const o = window.__arashi.game.options; return o.absMove === false && o.sensitivity === 7; }), 'mouse mode and sensitivity reach the game');
-await page.selectOption('#mouse-mode', 'horizontal'); await page.selectOption('#sensitivity', '4');
+await page.selectOption('#mouse-mode', 'left-clockwise'); await page.locator('#reverse-keys').check();
+ok(await page.evaluate(() => { const a = window.__arashi; return a.game.options.absMove === true && a.game.options.rotationType === 1 && a.input.reverseKeys === true; }), 'rotary direction and reversed keys reach the game');
+ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.controls.v1')).mouseMode === 'left-clockwise'), 'control choices are remembered');
+await page.click('#primary');
+await waitFor((x) => x.mode === 'running' && x.phase === 'play' && x.heroState === 0, 'resume with reversed keys', 20000);
+const beforeReverse = (await state()).rawpos;
+await page.keyboard.down('KeyD'); await page.waitForTimeout(260); await page.keyboard.up('KeyD');
+const afterReverse = (await state()).rawpos;
+ok(afterReverse !== beforeReverse && ((beforeReverse - afterReverse + 128) % 128) < 64, 'with Reverse ticked, D turns counter-clockwise (' + beforeReverse + ' to ' + afterReverse + ')');
+await page.keyboard.press('KeyP');
+await page.selectOption('#mouse-mode', 'right-clockwise'); await page.locator('#reverse-keys').uncheck(); await page.selectOption('#sensitivity', '4');
 await page.click('#primary');
 await waitFor((x) => x.mode === 'running', 'resume after options');
 

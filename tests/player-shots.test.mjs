@@ -37,6 +37,8 @@ test('sensitivity settings and axis options', () => {
   assert.equal(left.hero.rawpos, 32, 'rotation type 1 reverses the axis');
   const up = quiet({ options: { rotationType: 2 } }); up.step(input({ mx: 50, my: -16 }));
   assert.equal(up.hero.rawpos, 8, 'rotation type 2 uses upward motion');
+  const down = quiet({ options: { rotationType: 3 } }); down.step(input({ mx: 50, my: 16 }));
+  assert.equal(down.hero.rawpos, 8, 'rotation type 3 uses downward motion');
 });
 
 test('rim-following mouse mode moves along the local rim direction', () => {
@@ -47,6 +49,23 @@ test('rim-following mouse mode moves along the local rim direction', () => {
   assert.equal(g.hero.rawpos, 4 + 8, 'along the rim: (10 + 6) * 4 >> 3');
   g.step(input({ mx: -Math.sign(dxRim) * 10, my: -Math.sign(dyRim) * 6 }));
   assert.equal(g.hero.rawpos, 4, 'against the rim');
+});
+
+test('rotary default: lanes run clockwise, so from the start at the bottom "right" is screen-left', () => {
+  const g = quiet();                                      // field 1, a circle
+  const at = () => g.grid.xc[g.hero.lane][0];
+  assert.equal(g.hero.lane, 0);
+  assert.ok(g.grid.y[0][0] > g.grid.ycen + 100, 'the ship starts on the bottom of the field');
+  const x0 = at();
+  for (let i = 0; i < 4; i++) g.step(input({ mx: 16 }));  // mouse to the right
+  assert.ok(at() < x0, 'clockwise from the bottom is leftward');
+  const reversed = quiet({ options: { rotationType: 1 } });
+  for (let i = 0; i < 4; i++) reversed.step(input({ mx: 16 }));
+  assert.ok(reversed.grid.xc[reversed.hero.lane][0] > x0, '"left turns clockwise" makes it rightward there');
+  const top = quiet();
+  top.hero.rawpos = 8 * 8;
+  top.step(input({ mx: 16 }));
+  assert.ok(top.grid.xc[top.hero.lane][0] > top.grid.xc[8][0], 'and along the top, right is rightward');
 });
 
 test('keyboard moves one sensitivity unit per step and overrides the mouse', () => {
