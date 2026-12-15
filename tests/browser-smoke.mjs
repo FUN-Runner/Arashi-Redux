@@ -14,6 +14,19 @@ const url = 'file://' + fileURLToPath(new URL('../dist/index.html', import.meta.
 const browser = engine === 'chrome' ? await playwright.chromium.launch({ channel: 'chrome' })
   : engine === 'chromium' ? await playwright.chromium.launch({ args: ['--disable-gpu'] }) : await playwright[engine].launch();
 const page = await browser.newPage({ viewport: { width: 1100, height: 860 } });
+// A stand-in gamepad (M4A): navigator.getGamepads() returns window.__fakePad when set.
+await page.addInitScript(() => {
+  window.__fakePad = null;
+  const real = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [];
+  // Several pads at once (reliability pass): window.__pads, a whole getGamepads() list, wins when set.
+  window.__pads = null;
+  navigator.getGamepads = () => (window.__pads ? window.__pads : window.__fakePad ? [window.__fakePad] : real());
+  window.__mkPad = (index, id, down = [], axes = [0, 0]) => ({ index, id, mapping: 'standard', connected: true, axes, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: down.includes(i), value: down.includes(i) ? 1 : 0 })) });
+  window.__setPad = (down = [], axes = [0, 0]) => { window.__fakePad = window.__mkPad(0, 'Smoke test pad (standard)', down, axes); };
+  // A page without focus, without touching the real window (reliability pass): window.__noFocus.
+  const realFocus = document.hasFocus.bind(document);
+  document.hasFocus = () => (window.__noFocus ? false : realFocus());
+});
 const problems = [];
 page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes('willReadFrequently')) problems.push(m.type() + ': ' + m.text()); });
 page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
@@ -136,7 +149,7 @@ await page.selectOption('#mouse-mode', 'directional'); await page.selectOption('
 ok(await page.evaluate(() => { const o = window.__arashi.game.options; return o.absMove === false && o.sensitivity === 7; }), 'mouse mode and sensitivity reach the game');
 await page.selectOption('#mouse-mode', 'left-clockwise'); await page.locator('#reverse-keys').check();
 ok(await page.evaluate(() => { const a = window.__arashi; return a.game.options.absMove === true && a.game.options.rotationType === 1 && a.input.reverseKeys === true; }), 'rotary direction and reversed keys reach the game');
-ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v5')).mouseMode === 'left-clockwise'), 'control choices are remembered');
+ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v6')).mouseMode === 'left-clockwise'), 'control choices are remembered');
 await page.click('#primary');
 await waitFor((x) => x.mode === 'running' && x.phase === 'play' && x.heroState === 0, 'resume with reversed keys', 20000);
 const beforeReverse = (await state()).rawpos;
@@ -322,7 +335,7 @@ v = await waitShell((x) => x.kind === 'TitleSequence', 'back to the title');
 ok(await page.evaluate(() => { const r = JSON.parse(localStorage.getItem('arashi-redux.records.v1')); return r.scores.arcade[1].score === 45000 && r.scores.arcade[1].name === 'ABC   ' && r.saved.arcade.lvnum === 3; }), 'table and saved game stored');
 ok(await page.evaluate(() => window.__arashi.screen.texts.some((t) => t.text === 'ABC  ')), 'the top 10 shows the new name');
 await shot('24-top10-after-game');
-ok(await page.evaluate(() => window.__arashi.highestLastLevel === 2), 'Arcade progress: level 2 completed');
+ok(await page.evaluate(() => window.__arashi.sessionHighest === 2 && window.__arashi.progress.arcadeHighest === 2 && JSON.parse(localStorage.getItem('arashi-redux.progress.v1')).arcadeHighest === 2), 'Arcade progress: level 2 completed, kept in its own key');
 // Reload: the tables and the saved game survive; slot 0 resumes it.
 await page.goto(plain);
 ok(await page.evaluate(() => window.__arashi.records.scores.arcade[1].name === 'ABC   '), 'tables persist across a reload');
@@ -394,7 +407,7 @@ ok((await audio()).played === pausedPlayed, 'nothing plays while paused');
 await page.locator('#muted').check();
 await page.fill('#master-volume', '40');
 await page.dispatchEvent('#master-volume', 'input');
-ok(await page.evaluate(() => { const st = JSON.parse(localStorage.getItem('arashi-redux.settings.v5')); return st.version === 5 && st.muted === true && st.masterVolume === 40; }), 'sound settings stored (v5)');
+ok(await page.evaluate(() => { const st = JSON.parse(localStorage.getItem('arashi-redux.settings.v6')); return st.version === 6 && st.muted === true && st.masterVolume === 40; }), 'sound settings stored (v6)');
 ok(/muted/i.test(await page.textContent('#audio-state')), 'the page shows muted');
 await shot('26-sound-settings');
 await page.locator('#muted').uncheck();
@@ -415,7 +428,7 @@ await page.click('#sound-play');
 ok(await page.evaluate(() => !!window.__arashi.audio.sources.preview), 'sound check plays the chosen effect');
 ok((await audio()).played === before, 'the sound check is outside the game\'s channels');
 await page.selectOption('#sound-set', 'authored');
-ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v5')).soundSet === 'authored' && window.__arashi.audio.buffers.size === 0), 'switching to the new effects is stored and reloads the sounds');
+ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v6')).soundSet === 'authored' && window.__arashi.audio.buffers.size === 0), 'switching to the new effects is stored and reloads the sounds');
 await page.click('#sound-play');
 ok(await page.evaluate(() => window.__arashi.audio.buffers.get('Springy').length === 7078), 'the new effects play (same length as the original)');
 await page.selectOption('#sound-set', 'original');
@@ -437,7 +450,7 @@ await page.keyboard.press('KeyP');
 const dprBefore = await page.evaluate(() => document.getElementById('screen').width);
 await page.selectOption('#look', 'redux');
 await page.selectOption('#reduce-flashing', 'strict');
-ok(await page.evaluate(() => { const st = JSON.parse(localStorage.getItem('arashi-redux.settings.v5')); return st.look === 'redux' && st.reduceFlashing === 'strict' && st.explicit.includes('look') && st.explicit.includes('reduceFlashing') && !st.explicit.includes('background'); }), 'chosen display settings are stored as chosen (v5); the rest still follow the defaults');
+ok(await page.evaluate(() => { const st = JSON.parse(localStorage.getItem('arashi-redux.settings.v6')); return st.look === 'redux' && st.reduceFlashing === 'strict' && st.explicit.includes('look') && st.explicit.includes('reduceFlashing') && !st.explicit.includes('background'); }), 'chosen display settings are stored as chosen (v6); the rest still follow the defaults');
 ok(await page.evaluate(() => !document.getElementById('glow').disabled && window.__arashi.display.flashMode === 'strict'), 'Redux sliders on; no full-screen flashes');
 ok(await page.evaluate(() => { const c = document.getElementById('screen'), r = c.getBoundingClientRect(); return c.width <= r.width * 2 + 1 && c.width * c.height <= 8.4e6; }), 'Redux backing store within the cap (' + dprBefore + ' px wide before)');
 await page.click('#preset-original');
@@ -450,6 +463,267 @@ ok(await page.evaluate(() => window.__arashi.display.prefersReducedMotion && win
 await page.emulateMedia({ reducedMotion: 'no-preference' });
 await page.waitForTimeout(100);
 ok(await page.evaluate(() => window.__arashi.display.flashMode === 'off'), 'Auto without it: flashes as the original');
+
+// ---- M4A: controls, remapping by keyboard alone, gamepad, autofire, progress, restart, auto-resume. ----
+await page.goto(plain);
+await page.evaluate(() => { localStorage.removeItem('arashi-redux.settings.v6'); localStorage.removeItem('arashi-redux.progress.v1'); });
+await page.goto(plain);
+ok(await page.evaluate(() => { const st = window.__arashi.settings; return st.version === 6 && st.controlPreset === 'modern' && st.autofire === 'off' && st.progression === 'saved' && st.mouseMode === 'right-clockwise'; }), 'M4A defaults: modern keys, autofire off, saved progress, original rotary mouse');
+ok(await page.evaluate(() => [...document.querySelectorAll('#panel fieldset legend')].map((l) => l.textContent).join('|') === 'Game|Controls|Gamepad|Play and accessibility|Display|Sound'), 'settings in labelled sections');
+// Keyboard only: Tab to the Fire "Key 1" button, Enter, then press F.
+await page.focus('#primary');
+let reached = false;
+for (let i = 0; i < 60 && !reached; i++) { await page.keyboard.press('Tab'); reached = await page.evaluate(() => document.activeElement && document.activeElement.dataset.action === 'fire' && document.activeElement.dataset.slot === '0'); }
+ok(reached, 'the key table is reachable with Tab');
+ok(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle !== 'none'), 'visible focus on the focused control');
+await page.keyboard.press('Enter');
+ok(/Press the key for Fire/.test(await page.textContent('#controls-status')), 'Enter starts listening for a key');
+await page.keyboard.press('KeyF');
+ok(await page.evaluate(() => { const st = window.__arashi.settings; return st.keys.fire[0] === 'KeyF' && st.controlPreset === 'custom' && JSON.parse(localStorage.getItem('arashi-redux.settings.v6')).keys.fire[0] === 'KeyF'; }), 'F bound to fire, stored, preset now custom');
+ok(await page.evaluate(() => document.activeElement && document.activeElement.dataset.action === 'fire'), 'focus stays on the changed control');
+await page.evaluate(() => document.querySelector('button[data-action="fire"][data-slot="1"]').focus());
+await page.keyboard.press('Enter'); await page.keyboard.press('KeyE');
+ok(await page.evaluate(() => window.__arashi.settings.keys.zap.length === 0) && /taken from Superzapper/.test(await page.textContent('#controls-status')), 'a key taken from another action is reported');
+await page.evaluate(() => document.querySelector('button[data-action="fire"][data-slot="1"]').focus());
+await page.keyboard.press('Enter'); await page.keyboard.press('Escape');
+ok(/Not changed/.test(await page.textContent('#controls-status')) && (await page.evaluate(() => window.__arashi.mode)) === 'panel', 'Escape cancels listening and does not pause');
+await page.click('#restore-controls');
+ok(await page.evaluate(() => { const st = window.__arashi.settings; return st.keys.fire[0] === 'Space' && st.keys.zap[0] === 'KeyE' && st.controlPreset === 'modern'; }), 'restore default controls');
+await page.selectOption('#control-preset', 'original');
+ok(await page.evaluate(() => { const k = window.__arashi.settings.keys; return k.right[0] === 'KeyZ' && k.left[0] === 'ShiftLeft' && k.fire[0] === 'Comma' && k.zap[0] === 'Space'; }), 'original preset: Z, Shift, comma, Space');
+// Play with the original keys and the gamepad.
+await page.click('#primary');
+await waitShell((x) => x.kind === 'TitleSequence', 'title');
+await page.keyboard.press('Comma');
+await waitShell((x) => x.kind === 'LevelSelect', 'level select');
+await page.keyboard.press('Comma');
+await waitShell((x) => x.phase === 'play', 'game (original keys)', 30000);
+let rp = await page.evaluate(() => window.__arashi.game.hero.rawpos);
+await page.keyboard.down('KeyZ'); await page.waitForTimeout(400); await page.keyboard.up('KeyZ');
+ok(await page.evaluate((x) => window.__arashi.game.hero.rawpos !== x, rp), 'Z moves the ship (original keys)');
+await page.keyboard.down('Comma'); await page.waitForTimeout(300);
+ok(await page.evaluate(() => window.__arashi.game.shots.length > 0), 'comma fires');
+await page.keyboard.up('Comma');
+await page.evaluate(() => window.__setPad([]));
+await page.waitForTimeout(200);
+ok(/Smoke test pad/.test(await page.textContent('#pad-status')), 'gamepad noticed');
+rp = await page.evaluate(() => window.__arashi.game.hero.rawpos);
+await page.evaluate(() => window.__setPad([], [0.9, 0])); await page.waitForTimeout(400); await page.evaluate(() => window.__setPad([]));
+ok(await page.evaluate((x) => window.__arashi.game.hero.rawpos !== x, rp), 'stick moves the ship');
+await page.evaluate(() => window.__setPad([0])); await page.waitForTimeout(300);
+ok(await page.evaluate(() => window.__arashi.game.shots.length > 0), 'A fires');
+await page.evaluate(() => window.__setPad([]));
+await page.evaluate(() => { window.__fakePad = null; });
+await page.waitForTimeout(200);
+ok((await state()).mode === 'paused' && /gamepad was disconnected/i.test(await page.textContent('#panel-text')), 'disconnecting the gamepad pauses');
+await page.evaluate(() => window.__setPad([9])); await page.waitForTimeout(150); await page.evaluate(() => window.__setPad([])); await page.waitForTimeout(150);
+await page.evaluate(() => window.__setPad([9])); await page.waitForTimeout(150); await page.evaluate(() => window.__setPad([]));
+await page.waitForTimeout(150);
+ok((await state()).mode === 'running', 'Start resumes (the button that woke the pad is ignored first)');
+// Autofire, the information line, quick restart.
+await page.keyboard.press('KeyP');
+await page.selectOption('#autofire', 'always');
+await page.locator('#hud-info').check();
+await page.click('#primary');
+await waitShell((x) => x.phase === 'play', 'play', 20000);
+await page.waitForTimeout(500);
+ok(await page.evaluate(() => window.__arashi.game.shots.length > 0 && window.__arashi.run.assisted), 'autofire fires with no input; the run is marked assisted');
+ok(/Enemies left: \d+ · Superzapper: (ready|weak zap left|used)/.test(await page.textContent('#info')), 'enemy count and superzapper state below the screen');
+await shot('41-info-line-autofire');
+const gamesBefore = await page.evaluate(() => window.__arashi.progress.stats.games.arcade);
+const table = await page.evaluate(() => JSON.stringify(window.__arashi.records.scores.arcade));
+await page.keyboard.press('KeyP');
+await page.click('#restart-game');
+ok(await page.evaluate((n) => window.__arashi.progress.stats.games.arcade === n + 1 && window.__arashi.game.hero.score === 0 && window.__arashi.run.steps < 5 && window.__arashi.mode === 'running', gamesBefore), 'Restart: the run counts, a new game starts');
+ok(await page.evaluate((t) => JSON.stringify(window.__arashi.records.scores.arcade) === t, table), 'Restart enters no score');
+// Auto-resume after a focus loss, but not after a manual pause.
+await page.keyboard.press('KeyP');
+await page.selectOption('#autofire', 'off');
+await page.locator('#auto-resume').check();
+await page.click('#primary');
+await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+ok((await state()).mode === 'paused', 'focus loss pauses');
+await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+await page.waitForTimeout(1400);
+const autoResumed = (await state()).mode === 'running', hadFocus = await page.evaluate(() => document.hasFocus());
+ok(autoResumed || !hadFocus, 'auto-resume after a second (when the page has focus)');
+if (!autoResumed) { await page.click('#primary'); await waitShell((x) => x.kind === 'running', 'manual resume'); }
+await page.keyboard.press('KeyP');
+await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+await page.waitForTimeout(1400);
+ok((await state()).mode === 'paused', 'a manual pause is never resumed by itself');
+// Progress: stored, used by the level select, reset with confirmation.
+await page.evaluate(() => localStorage.setItem('arashi-redux.progress.v1', JSON.stringify({ ...window.__arashi.progress, arcadeHighest: 21 })));
+await page.goto(plain);
+await page.click('#primary');
+await waitShell((x) => x.kind === 'TitleSequence', 'title');
+await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height / 2);
+await waitShell((x) => x.kind === 'LevelSelect', 'level select');
+ok(await page.evaluate(() => { const s = window.__arashi.screen; return s.stable[s.stable.length - 1].levelnumber === 20; }), 'saved progress (21 completed) offers Arcade starts to level 20, as the script allows');
+await page.keyboard.press('KeyQ');
+await page.keyboard.press('Escape');
+ok(await page.locator('#confirm-row').isHidden(), 'no confirmation showing before a reset is asked for');
+await page.click('#reset-progress');
+ok(!(await page.locator('#confirm-row').isHidden()) && await page.evaluate(() => document.activeElement.id === 'confirm-no'), 'reset asks first, focus on Cancel');
+await page.click('#confirm-no');
+ok(await page.evaluate(() => window.__arashi.progress.arcadeHighest === 21), 'Cancel keeps it');
+await page.click('#reset-progress'); await page.click('#confirm-yes');
+ok(await page.evaluate(() => window.__arashi.progress.arcadeHighest === null && JSON.parse(localStorage.getItem('arashi-redux.progress.v1')).arcadeHighest === null && window.__arashi.highestLastLevel === 9), 'reset: back to level 9, scores untouched');
+ok(await page.locator('#confirm-row').isHidden(), 'the confirmation closes');
+ok(await page.evaluate(() => { const p = document.getElementById('panel'); return [...p.querySelectorAll('select, button, input')].every((el) => el.getBoundingClientRect().right <= p.getBoundingClientRect().right + 1); }), 'every control fits inside the panel');
+await shot('40-settings-panel');
+
+// ---- M4A reliability pass (PMO review of f3eb016): the five corrections, in a real browser. ----
+const kd = (code, key, mods = {}) => page.evaluate(([c, k, m]) => { const e = new KeyboardEvent('keydown', { code: c, key: k, bubbles: true, cancelable: true, ...m }); document.body.dispatchEvent(e); return e.defaultPrevented; }, [code, key, mods]);
+const ku = (code, key) => page.evaluate(([c, k]) => document.body.dispatchEvent(new KeyboardEvent('keyup', { code: c, key: k, bubbles: true })), [code, key]);
+const md = (button, type = 'mousedown') => page.evaluate(([b, t]) => (t === 'mousedown' ? document.getElementById('screen') : window).dispatchEvent(new MouseEvent(t, { button: b, bubbles: true, cancelable: true })), [button, type]);
+const pads = (list) => page.evaluate((l) => { window.__pads = l.map((p) => (p ? window.__mkPad(...p) : null)); }, list);
+const clearLevel = () => page.evaluate(() => { const L = window.__arashi.game.level; L.flCount = 0; L.fuCount = 0; L.puCount = 0; for (const t of L.tk) t.count = 0; L.spProb = 0; L.totalCount = 0; });
+// Panel buttons by the DOM: after keyboard focus deep in the panel, Firefox cannot scroll back to them for a pointer click.
+const press1 = (id) => page.evaluate((x) => { const b = document.getElementById(x); b.scrollIntoView({ block: 'center' }); b.click(); }, id);
+const toArcadeGame = async () => {
+  await press1('primary');
+  await waitShell((x) => x.kind === 'TitleSequence', 'title');
+  await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height / 2);
+  await waitShell((x) => x.kind === 'LevelSelect', 'level select');
+  await page.keyboard.press('Space');
+  return waitShell((x) => x.phase === 'play', 'play', 30000);
+};
+await page.goto(plain);
+await page.evaluate(() => { localStorage.removeItem('arashi-redux.settings.v6'); localStorage.removeItem('arashi-redux.progress.v1'); });
+await page.goto(plain);
+// 1. Browser shortcuts first: Ctrl / Cmd / Alt with bound keys do nothing in the game and are not blocked.
+await page.focus('button[data-action="fire"][data-slot="0"]'); await page.keyboard.press('Enter');
+ok(await kd('KeyK', 'k', { ctrlKey: true }) === false && await kd('ControlLeft', 'Control', { ctrlKey: true }) === false &&
+  /Press the key for Fire/.test(await page.textContent('#controls-status')) && await page.evaluate(() => window.__arashi.settings.keys.fire[0] === 'Space'), 'key capture: Ctrl+K and Ctrl itself go to the browser, nothing bound');
+await page.keyboard.press('Escape');
+await toArcadeGame();
+const volBefore = await page.evaluate(() => window.__arashi.settings.masterVolume);
+const mods = [];
+for (const [code, key, m] of [['KeyD', 'd', { ctrlKey: true }], ['KeyA', 'a', { metaKey: true }], ['ArrowRight', 'ArrowRight', { altKey: true }], ['Space', ' ', { ctrlKey: true }], ['KeyE', 'e', { altKey: true }], ['KeyP', 'p', { ctrlKey: true }], ['KeyP', 'p', { metaKey: true }], ['Escape', 'Escape', { ctrlKey: true }], ['KeyT', 't', { ctrlKey: true }], ['Minus', '-', { ctrlKey: true }], ['Equal', '=', { metaKey: true }]]) mods.push(await kd(code, key, m));
+await page.waitForTimeout(150);
+ok(mods.every((p) => p === false), 'Ctrl / Cmd / Alt combinations are never blocked (bound and unbound keys)');
+ok(await page.evaluate((v) => { const a = window.__arashi; return a.mode === 'running' && a.input.held.size === 0 && !a.input.zap && a.settings.masterVolume === v; }, volBefore), '…and reach neither the game, pause nor the volume');
+for (const [code, key] of [['KeyD', 'd'], ['KeyA', 'a'], ['KeyE', 'e']]) await ku(code, key);
+ok(await kd('KeyD', 'd') === true && await page.evaluate(() => window.__arashi.input.held.has('KeyD')), 'without a modifier D is the game\'s and is blocked from the browser');
+await kd('MetaLeft', 'Meta', { metaKey: true });
+ok(await page.evaluate(() => window.__arashi.input.held.size === 0), 'Cmd lets go of held keys (no key-up comes on macOS)');
+await ku('KeyD', 'd');
+// 2. Controller handoff and focus.
+await pads([[0, 'Pad A'], [1, 'Pad B']]);
+await page.waitForTimeout(200);
+ok(/Pad A/.test(await page.textContent('#pad-status')) && (await state()).mode === 'running', 'two pads: the first is used');
+await pads([null, [1, 'Pad B', [0], [0.9, 0]]]);
+await page.waitForTimeout(200);
+ok((await state()).mode === 'paused' && /gamepad changed \(now Pad B\)/.test(await page.textContent('#panel-text')), 'pad A unplugged while B is held: pauses, says so');
+await pads([null, [1, 'Pad B', [0, 9], [0.9, 0]]]); await page.waitForTimeout(150);
+ok((await state()).mode === 'running', 'Start on B resumes');
+rp = await page.evaluate(() => window.__arashi.game.hero.rawpos);
+await page.waitForTimeout(400);
+ok(await page.evaluate((x) => { const a = window.__arashi; return !a.input.pad.right && !a.input.pad.fire && a.game.hero.rawpos === x; }, rp), 'B\'s stick and fire, held since before, are ignored');
+await pads([null, [1, 'Pad B']]); await page.waitForTimeout(150);
+await pads([null, [1, 'Pad B', [], [0.9, 0]]]); await page.waitForTimeout(300);
+ok(await page.evaluate((x) => window.__arashi.input.pad.right && window.__arashi.game.hero.rawpos !== x, rp), 'released and pushed again: B steers');
+await pads([null, [1, 'Pad B']]); await page.waitForTimeout(100);
+await page.keyboard.press('KeyP');
+await page.evaluate(() => { window.__noFocus = true; });
+await pads([null, [1, 'Pad B', [9]]]); await page.waitForTimeout(250);
+ok((await state()).mode === 'paused', 'Start does nothing while the page has no focus');
+await page.evaluate(() => { window.__noFocus = false; }); await page.waitForTimeout(250);
+ok((await state()).mode === 'paused', 'focus back with Start still held: still paused');
+await pads([null, [1, 'Pad B']]); await page.waitForTimeout(150);
+await pads([null, [1, 'Pad B', [9]]]); await page.waitForTimeout(150);
+await pads([null, [1, 'Pad B']]); await page.waitForTimeout(100);
+ok((await state()).mode === 'running', 'released and pressed again: resumes');
+// 4. Fire on two mouse buttons; toggle autofire from the mouse.
+await page.keyboard.press('KeyP');
+await page.selectOption('#mouse-2', 'fire');
+await press1('primary');
+await waitShell((x) => x.kind === 'running', 'resumed');
+await md(0); await md(2); await md(0, 'mouseup');
+await page.waitForTimeout(300);
+ok(await page.evaluate(() => window.__arashi.input.button && window.__arashi.game.shots.length > 0), 'fire on two buttons: one let go, the other still fires');
+await md(2, 'mouseup');
+ok(await page.evaluate(() => !window.__arashi.input.button), 'both let go: no fire');
+await page.keyboard.press('KeyP');
+await page.selectOption('#autofire', 'toggle');
+await press1('primary');
+await waitShell((x) => x.kind === 'running', 'resumed');
+await md(0); await md(0, 'mouseup'); await page.waitForTimeout(400);
+ok(await page.evaluate(() => window.__arashi.input.autofireOn && window.__arashi.game.shots.length > 0), 'toggle autofire: a mouse fire press starts it');
+await md(0); await page.waitForTimeout(1500);
+ok(await page.evaluate(() => !window.__arashi.input.autofireOn && window.__arashi.game.shots.length === 0), 'another press stops it, even with the button still held');
+await md(0, 'mouseup');
+await page.keyboard.press('KeyP');
+await page.selectOption('#autofire', 'off'); await page.selectOption('#mouse-2', 'zap');
+// 3. Gamepad on the name entry: Start finishes it (it does not pause).
+await page.evaluate(() => { window.__arashi.game.hero.score = 46000; });
+await press1('end-game');
+await waitShell((x) => x.go === 'initials', 'name entry', 40000);
+await page.waitForTimeout(500);
+for (const b of [14, 0]) { await pads([null, [1, 'Pad B', [b]]]); await page.waitForTimeout(150); await pads([null, [1, 'Pad B']]); await page.waitForTimeout(150); }
+await pads([null, [1, 'Pad B', [9]]]); await page.waitForTimeout(150); await pads([null, [1, 'Pad B']]);
+await waitShell((x) => x.kind === 'TitleSequence', 'title after the pad finished the name entry', 10000);
+ok(await page.evaluate(() => window.__arashi.records.scores.arcade.some((e) => e.score === 46000)), 'Start finished the name entry and the score was entered');
+const press = async (b) => { await pads([null, [1, 'Pad B', [b]]]); await page.waitForTimeout(150); await pads([null, [1, 'Pad B']]); await page.waitForTimeout(150); };
+const selIndex = () => page.evaluate(() => { const s = window.__arashi.screen; return s.stable ? s.stable.indexOf(s.current) : null; });
+await press(0);
+await waitShell((x) => x.kind === 'LevelSelect', 'A opens the level select');
+const i0 = await selIndex();
+await press(15);
+ok(await selIndex() === i0 + 1, 'D-pad right: next start');
+await press(1);
+await waitShell((x) => x.kind === 'TitleSequence', 'B goes back to the title');
+await press(9);
+ok((await state()).mode === 'paused', 'Start pauses the title');
+await press(9);
+ok((await state()).mode === 'TitleSequence', 'Start resumes');
+await page.evaluate(() => { window.__pads = null; });
+await page.waitForTimeout(250);
+if ((await state()).mode === 'paused') await press1('primary');   // the pad going away pauses the title
+await waitShell((x) => x.kind === 'TitleSequence', 'title running');
+// 3. Level select: a remapped arrow moves the way it is bound.
+await page.keyboard.press('KeyQ');
+await waitShell((x) => x.kind === 'panel', 'Q: back to the options');
+await page.focus('button[data-action="left"][data-slot="0"]'); await page.keyboard.press('Enter');
+await page.keyboard.press('ArrowRight');
+ok(await page.evaluate(() => { const k = window.__arashi.settings.keys; return k.left[0] === 'ArrowRight' && k.right[0] === 'KeyD'; }), 'ArrowRight bound to counter-clockwise');
+await press1('primary');
+await waitShell((x) => x.kind === 'TitleSequence', 'title');
+await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height / 2);
+await waitShell((x) => x.kind === 'LevelSelect', 'level select');
+const j0 = await selIndex();
+await page.keyboard.press('KeyD'); await page.waitForTimeout(150); await page.keyboard.press('KeyD'); await page.waitForTimeout(150);
+await page.keyboard.press('ArrowRight'); await page.waitForTimeout(150);
+ok(await selIndex() === j0 + 1, 'D, D, then ArrowRight (bound left): forward two, back one');
+await page.keyboard.press('KeyQ');
+await waitShell((x) => x.kind === 'TitleSequence', 'Q: back to the title');
+await page.keyboard.press('KeyQ');
+await waitShell((x) => x.kind === 'panel', 'Q: back to the options');
+await press1('restore-controls');
+// 5. Progress written when a level is completed: kept through a reload before game over.
+await page.evaluate(() => localStorage.removeItem('arashi-redux.progress.v1'));
+await page.goto(plain);
+const startAt = (await toArcadeGame()).level;
+await clearLevel();
+await waitShell((x) => x.level === startAt + 1, 'next level', 40000);
+ok(await page.evaluate((n) => { const p = JSON.parse(localStorage.getItem('arashi-redux.progress.v1')); return p.arcadeHighest === n && p.stats.games.arcade === 0 && window.__arashi.run && !window.__arashi.run.ended; }, startAt), `level ${startAt} completed: stored at once, mid-game, statistics untouched`);
+await page.goto(plain);
+ok(await page.evaluate((n) => window.__arashi.progress.arcadeHighest === n && window.__arashi.highestLastLevel === Math.max(9, n), startAt), 'reloaded before game over: the completed level is kept');
+// Review starts and Practice never write it.
+await page.goto(url);
+await press1('primary');
+await waitShell((x) => x.phase === 'play', 'review play', 30000);
+await clearLevel();
+await waitShell((x) => x.level === 2, 'review next level', 40000);
+await page.goto(plain);
+await page.selectOption('#game-mode', '1');
+const pStart = (await toArcadeGame()).level;
+await clearLevel();
+await waitShell((x) => x.level === pStart + 1, 'practice next level', 40000);
+ok(await page.evaluate((n) => JSON.parse(localStorage.getItem('arashi-redux.progress.v1')).arcadeHighest === n, startAt), 'a review start and a Practice game completing levels change nothing');
+await page.goto(plain);
+await page.selectOption('#game-mode', '0');
 
 // The visual lab page.
 const lab = 'file://' + fileURLToPath(new URL('../dist/visual-lab.html', import.meta.url)).split('/').map(encodeURIComponent).join('/');
@@ -471,5 +745,5 @@ ok(foreign.length === 0, 'no requests beyond the page itself (' + requests.lengt
 
 const version = browser.version();
 await browser.close();
-console.log(`${engine} ${version}: ${checks} checks passed; audio clock ${audioClockRuns ? 'running' : 'not running'}; pointer capture ${capture ? 'granted' : 'not granted in this automation run (drag mode exercised)'}; console problems: ${problems.length ? problems.join(' | ') : 'none'}`);
+console.log(`${engine} ${version}: ${checks} checks passed; auto-resume ${autoResumed ? 'resumed' : 'not exercised (page without focus headless)'}; audio clock ${audioClockRuns ? 'running' : 'not running'}; pointer capture ${capture ? 'granted' : 'not granted in this automation run (drag mode exercised)'}; console problems: ${problems.length ? problems.join(' | ') : 'none'}`);
 if (problems.length) process.exit(1);
