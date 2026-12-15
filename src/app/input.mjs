@@ -8,8 +8,26 @@ export const DEFAULT_KEYS = {
   left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], fire: ['Space'], zap: ['KeyE'],
 };
 
+// The mouse settings of the original options dialog. Its default is the "rotary controller":
+// one mouse axis turns the ship around the field like an arcade spinner, so "right = clockwise"
+// moves the ship leftward wherever the rim runs along the bottom of the screen (where the ship
+// starts). The manual suggests the directional setting for casual players.
+export const MOUSE_MODES = {
+  'right-clockwise': { absMove: true, rotationType: 0 },    // original default
+  'left-clockwise': { absMove: true, rotationType: 1 },
+  'up-clockwise': { absMove: true, rotationType: 2 },
+  'down-clockwise': { absMove: true, rotationType: 3 },
+  directional: { absMove: false, rotationType: 0 },         // the ship follows the mouse along the rim
+};
+
 export class InputState {
-  constructor(keys = DEFAULT_KEYS) { this.keys = keys; this.clear(); }
+  constructor(keys = DEFAULT_KEYS) {
+    this.keys = keys;
+    // Browser addition: swap the left and right keys and the wheel direction. In the original the
+    // "right" key always means clockwise, whatever the mouse setting.
+    this.reverseKeys = false;
+    this.clear();
+  }
 
   // Drop everything held or pending. Called on pause, focus loss and resume.
   clear() {
@@ -37,9 +55,11 @@ export class InputState {
     const input = emptyInput(), any = (list) => list.some((code) => this.held.has(code));
     input.mx = Math.trunc(this.mx) + 0; this.mx -= input.mx;   // "+ 0" turns -0 into 0
     input.my = Math.trunc(this.my) + 0; this.my -= input.my;
-    input.wheel = Math.trunc(this.wheel) + 0; this.wheel -= input.wheel;
-    input.left = any(this.keys.left);
-    input.right = any(this.keys.right);
+    const wheel = Math.trunc(this.wheel) + 0;
+    this.wheel -= wheel;
+    input.wheel = this.reverseKeys ? -wheel + 0 : wheel;
+    input.left = any(this.reverseKeys ? this.keys.right : this.keys.left);
+    input.right = any(this.reverseKeys ? this.keys.left : this.keys.right);
     input.fire = any(this.keys.fire);
     input.button = this.button;
     input.buttonDown = this.buttonDown; this.buttonDown = false;

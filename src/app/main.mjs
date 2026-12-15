@@ -2,7 +2,7 @@
 // Browser shell: page wiring, fixed-step loop, pause rules, mouse capture. Game rules live in src/core.
 import { Game, STEP_MS, DEFAULT_OPTIONS } from '../core/game.mjs';
 import { render } from '../render/canvas.mjs';
-import { InputState, StepClock, packInput } from './input.mjs';
+import { InputState, StepClock, packInput, MOUSE_MODES } from './input.mjs';
 
 const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Space', 'KeyE'];
 
@@ -10,16 +10,33 @@ export function startApp(data, win = window) {
   const doc = win.document, $ = (id) => doc.getElementById(id);
   const canvas = $('screen'), ctx = canvas.getContext('2d');
   const overlay = $('overlay'), heading = $('panel-heading'), text = $('panel-text'), primary = $('primary');
-  const note = $('note'), modeSelect = $('mouse-mode'), sensSelect = $('sensitivity');
+  const note = $('note'), modeSelect = $('mouse-mode'), sensSelect = $('sensitivity'), reverseKeys = $('reverse-keys');
+  const SETTINGS_KEY = 'arashi-redux.controls.v1';
   const params = new URLSearchParams(win.location.search);
   const input = new InputState(), clock = new StepClock(STEP_MS);
   const options = { ...DEFAULT_OPTIONS };
   let game = null, mode = 'title', dragging = false, captureFailed = false, replay = null;
 
+  // Control choices are remembered in this browser; nothing else is stored.
+  function loadSettings() {
+    try {
+      const saved = JSON.parse(win.localStorage.getItem(SETTINGS_KEY) || 'null');
+      if (!saved) return;
+      if (MOUSE_MODES[saved.mouseMode]) modeSelect.value = saved.mouseMode;
+      if ([2, 3, 4, 7].includes(saved.sensitivity)) sensSelect.value = String(saved.sensitivity);
+      reverseKeys.checked = saved.reverseKeys === true;
+    } catch { /* storage unavailable or unreadable: keep the defaults */ }
+  }
+  function saveSettings() {
+    try {
+      win.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ mouseMode: modeSelect.value, sensitivity: Number(sensSelect.value), reverseKeys: reverseKeys.checked }));
+    } catch { /* storage unavailable */ }
+  }
+
   function readOptions() {
-    options.absMove = modeSelect.value !== 'rim';
-    options.rotationType = modeSelect.value === 'vertical' ? 2 : 0;
+    Object.assign(options, MOUSE_MODES[modeSelect.value] || MOUSE_MODES['right-clockwise']);
     options.sensitivity = Number(sensSelect.value);
+    input.reverseKeys = reverseKeys.checked;
     if (game) {
       Object.assign(game.options, options);
       replay.optionChanges.push({ step: replay.steps.length, options: { ...options } });
@@ -118,8 +135,7 @@ export function startApp(data, win = window) {
   primary.addEventListener('click', () => {
     if (mode === 'paused') run(); else newGame();
   });
-  modeSelect.addEventListener('change', readOptions);
-  sensSelect.addEventListener('change', readOptions);
+  for (const control of [modeSelect, sensSelect, reverseKeys]) control.addEventListener('change', () => { readOptions(); saveSettings(); });
 
   canvas.addEventListener('mousedown', (e) => {
     if (mode !== 'running') return;
@@ -175,6 +191,7 @@ export function startApp(data, win = window) {
     input, pause,
   };
 
+  loadSettings();
   readOptions();
   resize();
   showPanel('Arashi Redux', 'Classic slice for review: original fields, ship, shots, Flippers, Tankers, Spikers and spikes at the original 20 steps per second. Levels 1 to 10 have their full original enemy roster.', 'Start');
