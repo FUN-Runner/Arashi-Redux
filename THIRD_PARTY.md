@@ -7,7 +7,7 @@
 - Used: recovered SPCE geometry and CLOT palette data in research/arashi-resource-inventory.json and embedded geometry lab; source-guided geometry implementation.
 - Modification: resource extraction to JSON and browser projection/input adaptation. Resource version 1.1d2, not yet verified against final 1.1.1.
 
-- Also used: `research/skit-decode.mjs`, a decoder for the original Sound Kit resources written for this project from the MIT sources `Huffman.c`, `DataFiles.c` and `SoundKit.c` (format only; no upstream code copied). No sound data is stored in this repository.
+- Also used: `research/skit-decode.mjs`, a decoder for the original Sound Kit resources written for this project from the MIT sources `Huffman.c`, `DataFiles.c` and `SoundKit.c` (format only; no upstream code copied). Since M3B the decoded original sounds are stored in `src/data/arashi-sounds.json` and shipped, under the recorded owner decision of 2026-12-15 (see the M3B entry below: basis, recorded provenance risk and removal path). *(Corrected in M3C: this line said no sound data was stored, which stopped being true in M3B.)*
 - Verified 2026-12-14: SPCE, CLOT, GNRL and TEXT 2128 are byte-identical to the shipped 1.1.1 application (docs/M0_VALIDATION.md).
 
 ## Original Arashi in the M1 game (src/, dist/)
@@ -39,5 +39,8 @@
 
 ## Not imported
 - Tempest2021 — https://github.com/dabalroman/tempest2021 — reference only; code license not found. No files imported.
+
+## M3C (display)
+- No new imports. The Redux renderer, backgrounds, reduced flashing, the visual lab and the title candidates are new code for this project (GPL-2.0-only). They draw the same original display lists, logos and lettering already listed above. The candidates' "REDUX" capitals are drawn on a 6 × 10 grid for this project; they are not taken from any font. The original PICT 131 logo is drawn unchanged. No Atari names, logos or artwork are used.
 
 Update this register on each import. See docs/LICENSING.md.

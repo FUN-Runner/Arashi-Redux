@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — Classic (M3B review build)</title>
+<title>Arashi Redux — Classic (M3C review build)</title>
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -78,6 +78,32 @@ a{color:#8bd5ff}
         </select></label>
         <label><input id="reverse-keys" type="checkbox"> Reverse keys and wheel</label>
       </div>
+      <fieldset id="display-options" class="row">
+        <label>Look <select id="look">
+          <option value="classic">Classic: hard vectors (original)</option>
+          <option value="redux">Redux: enhanced vectors (for review)</option>
+        </select></label>
+        <label>Background <select id="background">
+          <option value="black">Black (original)</option>
+          <option value="subtle">Subtle</option>
+          <option value="dynamic">Dynamic: level colour and rim echoes</option>
+        </select></label>
+        <label>Glow <input id="glow" type="range" min="0" max="100" step="5" value="50"></label>
+        <label>Lines <input id="thickness" type="range" min="50" max="300" step="10" value="150"></label>
+        <label>Particles <input id="particles" type="range" min="0" max="100" step="5" value="40"></label>
+        <label>Trails <input id="trails" type="range" min="0" max="60" step="5" value="0"></label>
+        <label>Reduce flashing <select id="reduce-flashing">
+          <option value="auto">Auto (follows the system's reduced motion)</option>
+          <option value="on">On</option>
+          <option value="off">Off</option>
+        </select></label>
+        <label>Title <select id="title-treatment">
+          <option value="classic">Classic title (original)</option>
+          <option value="rule">Candidate A: rule + small REDUX</option>
+          <option value="outline">Candidate B: outlined slanted REDUX</option>
+          <option value="segment">Candidate C: segment-style spaced REDUX</option>
+        </select></label>
+      </fieldset>
       <fieldset id="sound-options" class="row">
         <label>Master <input id="master-volume" type="range" min="0" max="100" step="1" value="70"></label>
         <label>Effects <input id="sfx-volume" type="range" min="0" max="100" step="1" value="100"></label>
@@ -107,7 +133,7 @@ a{color:#8bd5ff}
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span>M3B review build · not the finished game · original Arashi sounds</span></footer>
+<footer><span id="note"></span><span>M3C review build · not the finished game · Redux look and title candidates for review</span></footer>
 <script>
 __SCRIPT__
 </script>
