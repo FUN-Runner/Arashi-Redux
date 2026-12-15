@@ -18,3 +18,12 @@ JavaScript remake using three.js 0.128, Vue 2, webpack/Vue CLI. Tree includes su
 - Search other permissively licensed Arashi/Tempest ports and vector engines; document license, exact revision, useful modules and risks before copying.
 - Create fidelity matrix with source file/function, expected behavior, implementation/test and evidence. Original Arashi outranks secondary projects.
 - No original game binaries or third-party assets imported yet. No gameplay code or tests exist yet.
+
+## Additional reference: ArashiJS
+https://github.com/stephank/arashi-js — pinned cb8c908591e8c73cd23508d177c9803325b7d12b. README states incomplete JS/HTML5 port of Arashi, GPL v2. Includes grid, vector toolkit, sounds as WAV, enemy subset and resource extraction tools. High-value cross-check for browser conversion; no code/assets copied. GPL incorporation would change distributed-work licensing obligations; use original MIT archive and independent implementations unless owner expressly chooses otherwise. Audio provenance must be checked independently.
+
+## Original-release reference candidates
+- https://www.macintoshrepository.org/5615-arashi-including-s-t-o-r-m- lists Arashi 1.1.1 and a separate ArashiSource11d2 archive; useful for reconciling version difference. Archive not downloaded or executed here.
+- https://macemu.com/run/arashi/ offers an emulated original; version and behavior not yet independently confirmed.
+- https://systemless.org/arashi/ provides browser emulation; verify exact release before using as parity evidence.
+- https://www.youtube.com/watch?v=xad6Rw97igo original Mac OS 9 gameplay footage candidate; not yet frame-analyzed.
