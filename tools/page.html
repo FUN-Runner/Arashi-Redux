@@ -100,7 +100,7 @@ a{color:#8bd5ff}
           <button id="restore-controls" type="button">Restore default controls</button>
         </div>
         <table id="key-table" class="keys">
-          <caption class="hint">Change: press the key you want (Escape cancels). A key can do one thing; taking it moves it here.</caption>
+          <caption class="hint">Change: press the key you want (Escape cancels). A key can do one thing; taking it moves it here. Keys pressed with Ctrl, Alt / Option or Cmd are left to the browser, and those keys cannot be bound.</caption>
           <thead><tr><th scope="col">Action</th><th scope="col">Key 1</th><th scope="col">Key 2</th></tr></thead>
           <tbody></tbody>
         </table>
@@ -128,7 +128,7 @@ a{color:#8bd5ff}
           <label><input id="reverse-wheel" type="checkbox"> Reverse the wheel</label>
           <label>Autofire <select id="autofire">
             <option value="off">Off (default)</option>
-            <option value="toggle">Toggle: press fire to start or stop firing</option>
+            <option value="toggle">Toggle: a fire press (key, mouse or gamepad) starts or stops firing</option>
             <option value="always">Always: fire whenever possible</option>
           </select></label>
         </div>

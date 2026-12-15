@@ -7,7 +7,9 @@
 // delta = SENSITIVITY). An analogue speed would be a new movement rule, so there is none.
 // Buttons follow the "standard" mapping; fire, zap and pause can be rebound. A / B also accept and
 // go back on the screens around the game. After a pause or a lost focus, anything still held is
-// ignored until it is released, so nothing stale reaches the game.
+// ignored until it is released, so nothing stale reaches the game. The same holds when the controller
+// in use changes (another one takes over after it is unplugged, or a different one appears at its
+// index): that is reported as 'replaced', so the page can pause as for a disconnect.
 import { DEFAULT_PAD } from './bindings.mjs';
 
 const CONTROLS = ['left', 'right', 'up', 'down', 'fire', 'zap', 'pause', 'accept', 'back'];
@@ -40,13 +42,17 @@ export class GamepadInput {
     return list.find((p) => p.index === this.index) || list.find((p) => p.mapping === 'standard') || list[0] || null;
   }
 
-  // pads: navigator.getGamepads(). Returns { connected, event: 'connected' | 'disconnected' | null,
-  // held: { control: bool }, pressed: { control: bool } }; nothing is held while disabled.
+  // pads: navigator.getGamepads(). Returns { connected, event: 'connected' | 'disconnected' |
+  // 'replaced' | null, held: { control: bool }, pressed: { control: bool } }; nothing is held while
+  // disabled. A new controller (first, or replacing the one in use) has every control blocked until
+  // released, and its earlier state is not compared with the old controller's.
   read(pads) {
     const pad = this.config.enabled ? this.pick(pads) : null;
     let event = null;
-    if (pad && this.index === null) { event = 'connected'; this.blocked = new Set(CONTROLS); }
-    if (!pad && this.index !== null) event = 'disconnected';
+    if (pad && this.index === null) event = 'connected';
+    else if (pad && (pad.index !== this.index || pad.id !== this.id)) event = 'replaced';
+    else if (!pad && this.index !== null) event = 'disconnected';
+    if (event === 'connected' || event === 'replaced') this.blocked = new Set(CONTROLS);
     this.index = pad ? pad.index : null;
     this.id = pad ? pad.id : null;
     this.standard = pad ? pad.mapping === 'standard' : true;

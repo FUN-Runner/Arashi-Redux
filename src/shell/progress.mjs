@@ -60,6 +60,16 @@ export function recordGame(progress, game, kind = 'normal') {
   return p;
 }
 
+// A level completed during an Arcade game (M4A reliability pass): the progress is written the moment
+// the next level begins, not only when the game ends, so closing or reloading the page mid-game keeps
+// it. completed is what the original would record if the game ended there (GameLoop.c
+// highestLastLevel = lvNumber - 1). Only ever raises arcadeHighest; statistics wait for the game's end.
+// Returns the same object when nothing changes.
+export function checkpointArcade(progress, completed) {
+  if (!isWhole(completed, 0, MAX_LEVEL) || (progress.arcadeHighest ?? -1) >= completed) return progress;
+  return { ...JSON.parse(JSON.stringify(progress)), arcadeHighest: completed };
+}
+
 // The highestLastLevel the level select gets.
 export function arcadeLimit(progress, sessionHighest, progression) {
   if (progression === 'session') return sessionHighest;

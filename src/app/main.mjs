@@ -13,9 +13,10 @@ import { GameOver } from '../shell/gameover.mjs';
 import { Display } from '../render/display.mjs';
 import { TitleBrand } from '../shell/brand.mjs';
 import { visualDefaults, ORIGINAL_PRESET, VISUAL_KEYS, controlDefaults } from '../shell/records.mjs';
-import { recordGame, arcadeLimit, resetProgress, resetStats } from '../shell/progress.mjs';
+import { recordGame, arcadeLimit, resetProgress, resetStats, checkpointArcade } from '../shell/progress.mjs';
 import { ACTIONS, ACTION_LABELS, MOUSE_ACTIONS, PAD_ACTIONS, PAD_BUTTON_NAMES, presetBindings, assignKey, clearKey, keyLabel, unboundActions, actionForKey } from './bindings.mjs';
 import { GamepadInput } from './gamepad.mjs';
+import { keyRoute, padRoute } from './routing.mjs';
 import { InputState, packInput, MOUSE_MODES } from './input.mjs';
 import { Storage, MemoryStore } from './storage.mjs';
 import { AudioEngine } from '../audio/engine.mjs';
@@ -25,7 +26,6 @@ import { renderSound } from '../audio/synth.mjs';
 
 const TICK_MS = 1000 / 60.15;                    // one Macintosh tick
 const MAX_STEPS_PER_FRAME = 8;                   // a longer stall is dropped, not replayed
-const VOLUME_KEYS = { '-': -1, '_': -1, '=': 1, '+': 1 };   // GameEvent.c: SKVolume(volume -/+ 1), 0 to 8
 
 // soundPack: the original sound effects (arashi-sounds.json), or null to have only the authored ones.
 export function startApp(data, win = window, soundPack = null) {
@@ -52,6 +52,7 @@ export function startApp(data, win = window, soundPack = null) {
   const settings = storage.loadSettings();
   const records = storage.loadRecords();
   let progress = storage.loadProgress();
+  let progressStored = true;                       // the last progress write succeeded
   const input = new InputState();
   const gamepad = new GamepadInput(settings.pad);
   let run = null;                                  // the game in progress: how it started, for restart and statistics
@@ -233,37 +234,35 @@ export function startApp(data, win = window, soundPack = null) {
     try { pads = nav.getGamepads(); } catch { return; }
     const r = gamepad.read(pads);
     if (r.event === 'connected') padStatus.textContent = `Gamepad: ${gamepad.id}${gamepad.standard ? '' : ' (not the standard layout: buttons may differ)'}.`;
-    if (r.event === 'disconnected') {
-      padStatus.textContent = 'The gamepad was disconnected.';
-      if (screen && !paused && overlay.hidden) pause('The gamepad was disconnected.', 'pad');
+    // Lost, or another controller took over: pause as for a disconnect; the new one's held buttons and
+    // stick are ignored until released (gamepad.mjs).
+    if (r.event === 'disconnected' || r.event === 'replaced') {
+      const why = r.event === 'disconnected' ? 'The gamepad was disconnected.' : `The gamepad changed (now ${gamepad.id}).`;
+      padStatus.textContent = why;
+      if (screen && !paused && overlay.hidden) pause(why, 'pad');
     }
-    const h = r.held, p = r.pressed;
-    if (!overlay.hidden) {
-      if (p.pause && (paused || !screen)) primary.click();
-      input.setPad({});
-      return;
+    // Not focused (another window, a hidden tab): the pad does nothing, and whatever is held now
+    // must be let go before it counts again.
+    const focused = !doc.hidden && (typeof doc.hasFocus !== 'function' || doc.hasFocus());
+    if (!focused) gamepad.clear();
+    const h = r.held;
+    input.setPad(focused && screen instanceof Game && !paused && overlay.hidden ? { left: h.left, right: h.right, fire: h.fire } : {});
+    for (const a of padRoute(r.pressed, { screen: screenKind(), paused, panel: !overlay.hidden, focused, reverseKeys: settings.reverseKeys })) {
+      if (a.action === 'resume-or-start') primary.click();
+      else if (a.action === 'pause') pause('Gamepad pause pressed.', 'user');
+      else if (a.action === 'start') pending.start = true;
+      else if (a.action === 'quit') pending.quit = true;
+      else if (a.action === 'scroll') pending.scroll += a.dir;
+      else if (a.action === 'ring') input.mouseMove(a.dx, 0);
+      else if (a.action === 'click') pending.click = true;
+      else if (a.action === 'key') pending.keys.push(a.key);
     }
-    if (!screen || paused) { input.setPad({}); return; }
-    if (p.pause) { pause('Gamepad pause pressed.', 'user'); return; }
-    if (screen instanceof Game) {
-      input.setPad({ left: h.left, right: h.right, fire: h.fire });
-      if (p.zap) input.padZap();
-      if (p.fire) input.padFirePress();
-      return;
-    }
-    input.setPad({});
-    const sign = settings.reverseKeys ? -1 : 1;
-    if (screen instanceof TitleSequence) { if (p.accept || p.fire) pending.start = true; if (p.back) pending.quit = true; }
-    else if (screen instanceof LevelSelect) {
-      if (p.right) pending.scroll += sign; if (p.left) pending.scroll -= sign;
-      if (p.accept || p.fire) pending.start = true; if (p.back) pending.quit = true;
-    } else if (screen instanceof GameOver) {
-      if (p.left) input.mouseMove(20, 0); if (p.right) input.mouseMove(-20, 0);
-      if (p.accept || p.fire) pending.click = true;
-      if (p.back) pending.keys.push('Backspace');
-      if (p.pause) pending.keys.push('Enter');
+    if (focused && screen instanceof Game && !paused && overlay.hidden) {
+      if (r.pressed.zap) input.padZap();
+      if (r.pressed.fire) input.padFirePress();
     }
   }
+  const screenKind = () => (screen instanceof Game ? 'game' : screen instanceof GameOver ? 'gameover' : screen instanceof LevelSelect ? 'select' : screen instanceof TitleSequence ? 'title' : 'none');
 
   // ---- progress and statistics (M4A) ----------------------------------------------------------------
   function showProgress() {
@@ -280,9 +279,23 @@ export function startApp(data, win = window, soundPack = null) {
     run.ended = true;
     if (review) return;
     if (game.highestLastLevel !== null) sessionHighest = game.highestLastLevel;
-    progress = recordGame(progress, { restart: run.restart, startLevel: run.startLevel, lastLevel: game.level.lvNumber, completed: game.highestLastLevel, steps: run.steps, assisted: run.assisted });
-    if (!storage.saveProgress(progress)) status.textContent = 'Progress could not be stored in this browser; it is kept until the page closes.';
+    const g = { restart: run.restart, startLevel: run.startLevel, lastLevel: game.level.lvNumber, completed: game.highestLastLevel, steps: run.steps, assisted: run.assisted };
+    if (!updateProgress((p) => recordGame(p, g))) status.textContent = 'Progress could not be stored in this browser; it is kept until the page closes.';
     showProgress();
+  }
+  // Every change goes onto the record as stored now (storage.mjs updateProgress).
+  function updateProgress(change) {
+    ({ progress, stored: progressStored } = storage.updateProgress(change, progress, progressStored));
+    return progressStored;
+  }
+  // A new level has begun in an Arcade game (not a review start): the level before it counts as
+  // completed at once, so a reload or a closed tab before game over keeps it. Statistics still wait
+  // for the end of the game. Saved games count as any Arcade game does, and Save Game is unchanged.
+  function checkpointLevel(game) {
+    if (review || !run || run.ended || run.restart || game.playback) return;
+    // The session-only rule (the original's) still changes only when a game ends, as in GameLoop.c.
+    const completed = game.level.lvNumber - 1;
+    if (!updateProgress((p) => checkpointArcade(p, completed))) status.textContent = 'Progress could not be stored in this browser; it is kept until the page closes.';
   }
   let confirmAction = null;
   function askConfirm(textValue, action) {
@@ -485,6 +498,7 @@ export function startApp(data, win = window, soundPack = null) {
       replay.steps.push(packInput(record));
       screen.step(record);
       if (screen.level.lvNumber !== level) describe();
+      if (screen.level.lvNumber > level && screen.phase !== 'over') checkpointLevel(screen);
       if (screen.phase === 'over') {
         if (doc.pointerLockElement === canvas) doc.exitPointerLock();
         if (review) {
@@ -586,13 +600,12 @@ export function startApp(data, win = window, soundPack = null) {
   presetSelect.addEventListener('change', () => { applyControlPreset(presetSelect.value); controlsStatus.textContent = presetSelect.value === 'custom' ? 'Change keys below.' : 'Keys and mouse buttons set to the ' + presetSelect.value + ' preset.'; });
   $('restore-controls').addEventListener('click', restoreControls);
   $('reset-progress').addEventListener('click', () => askConfirm('Forget the Arcade progress (highest level completed)? Scores, saved games and statistics stay.', () => {
-    progress = resetProgress(progress); sessionHighest = 9;
-    status.textContent = storage.saveProgress(progress) ? 'Arcade progress reset: starts up to level 9 again.' : 'Progress reset for now, but could not be stored.';
+    sessionHighest = 9;
+    status.textContent = updateProgress(resetProgress) ? 'Arcade progress reset: starts up to level 9 again.' : 'Progress reset for now, but could not be stored.';
     showProgress();
   }));
   $('reset-stats').addEventListener('click', () => askConfirm('Reset the statistics? Progress, scores and saved games stay.', () => {
-    progress = resetStats(progress);
-    status.textContent = storage.saveProgress(progress) ? 'Statistics reset.' : 'Statistics reset for now, but could not be stored.';
+    status.textContent = updateProgress(resetStats) ? 'Statistics reset.' : 'Statistics reset for now, but could not be stored.';
     showProgress();
   }));
   $('confirm-yes').addEventListener('click', () => { const a = confirmAction; closeConfirm(); if (a) a(); });
@@ -621,8 +634,8 @@ export function startApp(data, win = window, soundPack = null) {
   });
   win.addEventListener('mouseup', (e) => {
     if (e.button === 0) dragging = false;
-    if (screen instanceof Game) input.mouseUp(e.button);
-    else if (screen && !paused && overlay.hidden && e.button === 0) pending.click = true;   // mouseUp starts, chooses, picks
+    input.mouseUp(e.button);                       // always: a button let go on another screen is up
+    if (!(screen instanceof Game) && screen && !paused && overlay.hidden && e.button === 0) pending.click = true;   // mouseUp starts, chooses, picks
   });
   doc.addEventListener('mousemove', (e) => {
     if (paused || !screen) return;
@@ -637,38 +650,26 @@ export function startApp(data, win = window, soundPack = null) {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('auxclick', (e) => e.preventDefault());
 
+  // The order of the rules is in routing.mjs keyRoute: browser shortcuts first, always.
   win.addEventListener('keydown', (e) => {
-    if (capturing) { e.preventDefault(); e.stopPropagation(); captureKey(e); return; }
-    if (resumeTimer && e.code === 'Escape') { win.clearTimeout(resumeTimer); resumeTimer = null; pausedBy = 'user'; text.textContent = 'Staying paused. Select Resume to continue.'; return; }
-    if (Object.hasOwn(VOLUME_KEYS, e.key) && !(e.target && /^(INPUT|SELECT)$/.test(e.target.tagName) && e.target.type !== 'checkbox')) {
-      e.preventDefault();
-      volumeKey(VOLUME_KEYS[e.key]);
-      return;
-    }
-    if (screen && !paused && overlay.hidden) unlockAudio();
+    if (e.key === 'Meta') input.releaseKeys();      // macOS: no key-up arrives for keys let go while Cmd is down
+    const active = !!screen && !paused && overlay.hidden;
+    const inField = !!(e.target && /^(INPUT|SELECT)$/.test(e.target.tagName) && e.target.type !== 'checkbox');
     const bound = actionForKey(settings.keys, e.code);
-    // On the name entry every letter types (Highscores.c GetInitials), so only Escape pauses there.
-    const typing = screen instanceof GameOver && !paused && overlay.hidden;
-    if (e.code === 'Escape' || (bound === 'pause' && !typing)) {
-      if (screen && !paused && overlay.hidden) { e.preventDefault(); pause(e.code === 'Escape' ? 'Escape pressed.' : keyLabel(e.code) + ' pressed.', 'user'); }
-      return;
-    }
-    if (!screen || paused || !overlay.hidden) return;
-    // Browser shortcuts (Ctrl, Cmd or Alt with a key) are left to the browser unless the key itself is bound.
-    if ((e.ctrlKey || e.metaKey || e.altKey) && !bound) return;
-    if (screen instanceof Game) {
-      if (bound) e.preventDefault();
-      if (!e.repeat) input.keyDown(e.code);
-      return;
-    }
-    e.preventDefault();
-    if (screen instanceof GameOver) { pending.keys.push(e.key); return; }
-    if (e.code === 'KeyQ' || e.code === 'Enter' || e.code === 'NumpadEnter') { pending.quit = true; return; }
-    if (screen instanceof LevelSelect && (bound === 'left' || bound === 'right' || e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {   // one level per press (browser addition)
-      pending.scroll += (bound === 'right' || e.code === 'ArrowRight' ? 1 : -1) * (settings.reverseKeys ? -1 : 1);
-      return;
-    }
-    if (!e.repeat) pending.start = true;           // any other key
+    const r = keyRoute({ code: e.code, key: e.key, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, repeat: e.repeat, inField },
+      { capturing: !!capturing, resumePending: !!resumeTimer, screen: screenKind(), active, bound, reverseKeys: settings.reverseKeys });
+    if (r.prevent) e.preventDefault();
+    if (r.route === 'browser' || r.route === 'ignore') return;
+    if (r.route === 'capture') { e.stopPropagation(); captureKey(e); return; }
+    if (r.route === 'stay-paused') { win.clearTimeout(resumeTimer); resumeTimer = null; pausedBy = 'user'; text.textContent = 'Staying paused. Select Resume to continue.'; return; }
+    if (r.route === 'volume') { volumeKey(r.dir); return; }
+    if (r.route === 'pause') { pause(e.code === 'Escape' ? 'Escape pressed.' : keyLabel(e.code) + ' pressed.', 'user'); return; }
+    unlockAudio();
+    if (r.route === 'game') { if (!e.repeat) input.keyDown(e.code); }
+    else if (r.route === 'type') pending.keys.push(e.key);
+    else if (r.route === 'quit') pending.quit = true;
+    else if (r.route === 'scroll') pending.scroll += r.dir;
+    else if (r.route === 'start') pending.start = true;
   });
   win.addEventListener('keyup', (e) => input.keyUp(e.code));
   win.addEventListener('blur', () => { if (screen) pause('The window lost focus.', 'focus'); });

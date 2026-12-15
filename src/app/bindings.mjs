@@ -6,7 +6,9 @@
 // pause. The original keyboard (KEYS 128 of the shipped game, PlayKeyCodes right, left, fire, zap):
 // Mac key codes 6, 56, 43, 49 = Z, Shift, comma, Space. Escape always pauses (it also releases the
 // mouse in browsers), Tab moves between controls, and - / + are the original volume keys, so none of
-// them can be bound.
+// them can be bound. Ctrl, Alt / Option and Cmd are left to the browser's shortcuts (M4A reliability
+// pass): a key pressed with one of them never reaches the game, so they cannot be bound either. Shift
+// can (the original keyboard turns counter-clockwise with it).
 
 export const ACTIONS = ['right', 'left', 'fire', 'zap', 'pause'];
 export const ACTION_LABELS = { right: 'Turn clockwise ("right")', left: 'Turn counter-clockwise ("left")', fire: 'Fire', zap: 'Superzapper', pause: 'Pause' };
@@ -15,6 +17,7 @@ export const MOUSE_ACTIONS = ['fire', 'zap', 'pause', 'none'];
 export const PAD_ACTIONS = ['fire', 'zap', 'pause'];
 
 export const RESERVED_KEYS = ['Escape', 'Tab', 'Minus', 'Equal', 'NumpadSubtract', 'NumpadAdd', 'MetaLeft', 'MetaRight', 'OSLeft', 'OSRight', 'ContextMenu',
+  'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'AltGraph', 'Fn', 'FnLock',
   'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'CapsLock', 'NumLock', 'ScrollLock', 'PrintScreen'];
 
 export const PRESETS = {

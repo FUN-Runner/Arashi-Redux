@@ -30,9 +30,11 @@ export class InputState {
     // In the original the "right" key always means clockwise, whatever the mouse setting.
     this.reverseKeys = false;
     this.reverseWheel = false;
-    // Autofire (M4A, off by default): 'toggle' turns continuous fire on and off with a fire key press;
-    // 'always' fires whenever it can. Either only does what holding a fire key does in the original
-    // (STPlayer.c sets pendingshot every step the key is held), so it cannot fire faster.
+    // Autofire (M4A, off by default): 'toggle' turns continuous fire on and off with a fire press
+    // (key, mouse button or gamepad button alike: while it is on, the fire controls only switch it);
+    // 'always' fires whenever it can. Either only does what holding fire does in the original
+    // (STPlayer.c sets pendingshot every step a fire key is held, and a held mouse button shoots
+    // whenever it can), so it cannot fire faster.
     this.autofire = 'off';
     this.clear();
   }
@@ -49,7 +51,8 @@ export class InputState {
   clear() {
     this.mx = 0; this.my = 0; this.wheel = 0;
     this.held = new Set();
-    this.button = false; this.buttonDown = false; this.zap = false;
+    this.mouseFire = new Set();                   // mouse buttons bound to fire and held down, each on its own
+    this.buttonDown = false; this.zap = false;
     this.autofireOn = false;
     this.pad = { left: false, right: false, fire: false };
   }
@@ -67,15 +70,25 @@ export class InputState {
     return null;
   }
   keyUp(code) { this.held.delete(code); }
+  // Let go of every held key (not the mouse or the pad). macOS browsers send no key-up for keys let go
+  // while Cmd is down, so the page calls this when Cmd goes down.
+  releaseKeys() { this.held.clear(); }
 
   // Returns the button's action ('fire', 'zap', 'pause' or 'none'); the page handles pause.
+  // Fire buttons are tracked one by one: with fire on two buttons, letting go of one keeps firing
+  // while the other is still down. The original's single button is "down" while any of them is.
   mouseDown(button) {
     const action = this.mouse[button] || 'none';
-    if (action === 'fire') { this.button = true; this.buttonDown = true; }
+    if (action === 'fire' && !this.mouseFire.has(button)) {
+      if (this.autofire === 'toggle') this.autofireOn = !this.autofireOn;
+      else if (this.mouseFire.size === 0) this.buttonDown = true;
+      this.mouseFire.add(button);
+    }
     if (action === 'zap') this.zap = true;
     return action;
   }
-  mouseUp(button) { if (this.mouse[button] === 'fire') this.button = false; }
+  mouseUp(button) { this.mouseFire.delete(button); }
+  get button() { return this.mouseFire.size > 0; }
 
   // Gamepad (gamepad.mjs): directions and fire held this frame; a zap press.
   setPad({ left = false, right = false, fire = false } = {}) { this.pad = { left, right, fire }; }
@@ -96,8 +109,10 @@ export class InputState {
     input.right = this.reverseKeys ? left : right;
     const heldFire = any(this.keys.fire) || this.pad.fire;
     input.fire = this.autofire === 'always' ? true : this.autofire === 'toggle' ? this.autofireOn : heldFire;
-    input.button = this.button;
-    input.buttonDown = this.buttonDown; this.buttonDown = false;
+    // With toggle autofire the mouse fire buttons only switch it (as the keys and the pad do), so the
+    // button the original reads stays up; otherwise it is down while any fire button is held.
+    input.button = this.autofire === 'toggle' ? false : this.button;
+    input.buttonDown = this.autofire === 'toggle' ? false : this.buttonDown; this.buttonDown = false;
     input.zap = this.zap; this.zap = false;
     return input;
   }

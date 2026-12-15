@@ -77,6 +77,15 @@ export class Storage {
 
   saveProgress(progress) { return write(this.store, PROGRESS_KEY, progress); }
 
+  // Apply one change (a level completed, a game ended, a reset) to the progress as stored now, so a
+  // second tab or an old copy in memory never writes a lower value back; only a reset lowers it. If the
+  // last write failed (storage full or refused), the change goes onto the copy in memory instead.
+  // Returns { progress, stored }.
+  updateProgress(change, current, lastStored = true) {
+    const progress = change(lastStored ? this.loadProgress() : current);
+    return { progress, stored: this.saveProgress(progress) };
+  }
+
   keepCorrupt(key, text) {
     this.problems.push(key + ': unreadable, kept as ' + key + '.corrupt');
     try { this.store.setItem(key + '.corrupt', text); } catch { /* ignore */ }
