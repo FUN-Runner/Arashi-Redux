@@ -83,6 +83,10 @@ a{color:#8bd5ff}
         <label>Effects <input id="sfx-volume" type="range" min="0" max="100" step="1" value="100"></label>
         <label><input id="muted" type="checkbox"> Mute</label>
         <label><input id="loud-sounds" type="checkbox" checked> Loud sounds (original default)</label>
+        <label>Sounds <select id="sound-set">
+          <option value="original">Original Arashi sounds (default)</option>
+          <option value="authored">New effects made for Arashi Redux</option>
+        </select></label>
         <label>Mixing <select id="audio-mixing">
           <option value="classic">Classic: two channels with the original priorities</option>
           <option value="layered">Layered: every sound plays (not original)</option>
@@ -93,8 +97,8 @@ a{color:#8bd5ff}
       <p class="hint">Rotary control works like an arcade spinner: "clockwise" is leftward along the bottom of the field, where the ship starts. If left and right feel swapped, pick "left turns clockwise" (and tick Reverse for the keys) or use Directional.</p>
       <details>
         <summary>Credits and licences</summary>
-        <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script, the title and game-over logos, the title pages and messages, the default score tables, the demo recordings and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
-        <p>The sound effects are new, made by this page from written recipes for Arashi Redux. They follow the original's sound events, channels, priorities and lengths, but contain none of the original recordings, whose redistribution rights are not established.</p>
+        <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script, the title and game-over logos, the title pages and messages, the sound effects, the default score tables, the demo recordings and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
+        <p>The original sound effects come from the same archive (resource SKIT 1002, as the shipped Arashi 1.1.1 plays them) and are used under its MIT licence below. The alternative "new effects" are made by this page from written recipes for Arashi Redux.</p>
         <p>The segment character tables are adapted from <a href="https://github.com/stephank/arashi-js/tree/cb8c908591e8c73cd23508d177c9803325b7d12b">ArashiJS</a>, © 2010 Stéphan Kochen, GNU GPL version 2.</p>
         <p>Arashi Redux itself is free software under the GNU General Public License, version 2 only, with no warranty. This file is built from readable source; the complete source, build script and tests are in the project repository (<a href="https://github.com/FUN-Runner/Arashi-Redux">FUN-Runner/Arashi-Redux</a>), and the script inside this page is that source, unminified.</p>
         <details><summary>Original Arashi licence (MIT)</summary><pre>__MIT_LICENSE__</pre></details>
@@ -103,7 +107,7 @@ a{color:#8bd5ff}
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span>M3B review build · not the finished game · new sound effects, not the original recordings</span></footer>
+<footer><span id="note"></span><span>M3B review build · not the finished game · original Arashi sounds</span></footer>
 <script>
 __SCRIPT__
 </script>

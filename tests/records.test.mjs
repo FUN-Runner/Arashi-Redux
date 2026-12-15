@@ -31,7 +31,7 @@ test('records: valid ones pass; each bad part falls back on its own and is repor
   assert.equal(checkRecords(short, data).records.scores.arcade[4].name, 'AB    ', 'short names are padded');
 });
 
-const AUDIO_DEFAULTS = { masterVolume: 70, sfxVolume: 100, muted: false, loudSounds: true, audioMixing: 'classic' };
+const AUDIO_DEFAULTS = { masterVolume: 70, sfxVolume: 100, muted: false, loudSounds: true, audioMixing: 'classic', soundSet: 'original' };
 
 test('settings: versions 1 and 2 migrate to 3 with sound on; unknown values fall back', () => {
   const v1 = { mouseMode: 'left-clockwise', sensitivity: 7, reverseKeys: true };
@@ -43,11 +43,11 @@ test('settings: versions 1 and 2 migrate to 3 with sound on; unknown values fall
   assert.equal(m2.migrated, true);
   assert.deepEqual(m2.settings, { ...v2, version: 3, ...AUDIO_DEFAULTS });
   assert.deepEqual(m2.problems, []);
-  const v3 = { ...defaultSettings(), restart: 1, showFuseScores: false, masterVolume: 35, sfxVolume: 0, muted: true, loudSounds: false, audioMixing: 'layered' };
+  const v3 = { ...defaultSettings(), restart: 1, showFuseScores: false, masterVolume: 35, sfxVolume: 0, muted: true, loudSounds: false, audioMixing: 'layered', soundSet: 'authored' };
   assert.deepEqual(checkSettings(v3).settings, v3);
-  const bad = checkSettings({ version: 3, mouseMode: 'sideways', sensitivity: 5, restart: 3, showFuseScores: 'yes', masterVolume: 101, sfxVolume: 2.5, muted: 'no', loudSounds: 1, audioMixing: 'stereo' });
+  const bad = checkSettings({ version: 3, mouseMode: 'sideways', sensitivity: 5, restart: 3, showFuseScores: 'yes', masterVolume: 101, sfxVolume: 2.5, muted: 'no', loudSounds: 1, audioMixing: 'stereo', soundSet: 'mp3' });
   assert.deepEqual(bad.settings, defaultSettings());
-  assert.equal(bad.problems.length, 9);
+  assert.equal(bad.problems.length, 10);
   assert.deepEqual(checkSettings({ version: 9 }).settings, defaultSettings());
   assert.deepEqual(defaultSettings(), { version: 3, mouseMode: 'right-clockwise', sensitivity: 4, reverseKeys: false, restart: 0, showFuseScores: true, ...AUDIO_DEFAULTS });
 });

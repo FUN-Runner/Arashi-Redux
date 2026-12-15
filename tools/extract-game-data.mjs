@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Build src/data/arashi-data.json from the pinned original Arashi resource fork. No dependencies.
 // Usage: node tools/extract-game-data.mjs "<upstream>/__MACOSX/Arashi/Game Source/._ STORM.rsrc" [output.json]
+// Also writes arashi-sounds.json beside arashi-data.json (the original sound effects).
 // The source is the MIT-licensed archive https://github.com/pulkomandy/Arashi at the revision below.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { decodeSkit } from '../research/skit-decode.mjs';
 
 export const PROVENANCE = {
   upstream: 'https://github.com/pulkomandy/Arashi',
@@ -147,10 +149,33 @@ export function extractGameData(bytes) {
 
 export function serialize(data) { return JSON.stringify(data) + '\n'; }
 
+// The original sound effects (owner decision 2026-12-15, THIRD_PARTY.md): SKIT 1002 decoded with
+// the Sound Kit's own scheme (research/skit-decode.mjs). These are the exact 7-bit samples the shipped
+// game plays (SKIT 1001 and 1002 are byte-identical to the 1.1.1 application, docs/M0_VALIDATION.md):
+// one byte per sample, 0..127, silence 64, at 11127.27 Hz; base64 per sound. Sounds are listed in
+// the order of STORM.h; Swish is left out because 1.1.1 never plays it.
+export const SOUND_NAMES = ['Blast', 'Blow', 'Bonk', 'Dziung', 'PhazerIn', 'PhazerOut', 'FallYell', 'FallZap', 'FlyThru',
+  'Phazer2', 'Splitter', 'Springy', 'Swish', 'Swoosh', 'Whiz', 'Zroom', 'ZZFreeLife', 'ZZSuperZap'];
+export function extractSounds(bytes) {
+  const sha = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+  if (sha !== PROVENANCE.blob) throw Error('Source blob mismatch: ' + sha);
+  const res = readResources(bytes);
+  const r = decodeSkit(Buffer.from(res.get('SKIT 1001')), Buffer.from(res.get('SKIT 1002')));
+  if (r.sounds.length !== SOUND_NAMES.length) throw Error('Expected 18 sounds, found ' + r.sounds.length);
+  const sounds = {};
+  r.sounds.forEach((s, i) => { if (SOUND_NAMES[i] !== 'Swish') sounds[SOUND_NAMES[i]] = Buffer.from(s).toString('base64'); });
+  return {
+    provenance: { ...PROVENANCE, resources: 'SKIT 1001 (lengths), SKIT 1002 (sound data)', decision: 'Owner decision 2026-12-15: distributed under the repository MIT licence; see THIRD_PARTY.md' },
+    rate: 22254.5455 / 2, format: '7-bit unsigned samples, silence 64, base64', sounds,
+  };
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [input, output] = process.argv.slice(2);
   if (!input) throw Error('Usage: node tools/extract-game-data.mjs <AppleDouble STORM.rsrc> [output.json]');
   const out = output || fileURLToPath(new URL('../src/data/arashi-data.json', import.meta.url));
   writeFileSync(out, serialize(extractGameData(readFileSync(input))));
   console.log('wrote ' + out);
+  const soundsOut = out.replace(/arashi-data\.json$/, 'arashi-sounds.json');
+  if (soundsOut !== out) { writeFileSync(soundsOut, serialize(extractSounds(readFileSync(input)))); console.log('wrote ' + soundsOut); }
 }

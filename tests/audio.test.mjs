@@ -9,6 +9,7 @@ import { SOUND_IDS, LENGTHS, ORIGINAL_RATE, CALLS, UNREACHED, parseCall, origina
 import { SoundKit } from '../src/audio/channels.mjs';
 import { RECIPES, SYNTH_RATE, renderSound, wavBytes } from '../src/audio/synth.mjs';
 import { AudioEngine } from '../src/audio/engine.mjs';
+import { originalSounds } from '../src/audio/originals.mjs';
 import { data, input, playing } from './helpers.mjs';
 
 const spec = (c) => c.channel + c.priority + (c.loud ? '!' : '');
@@ -219,7 +220,7 @@ test('effects: one recipe per reachable sound, the original length, 7-bit steps,
   assert.equal(wav.length, 44 + 2 * LENGTHS.Bonk);
 });
 
-test('effects are not the original recordings: low correlation with each upstream sample', { skip: !process.env.ARASHI_UPSTREAM && 'set ARASHI_UPSTREAM to run' }, () => {
+test('the authored effects (the alternative set) are not the original recordings: low correlation with each upstream sample', { skip: !process.env.ARASHI_UPSTREAM && 'set ARASHI_UPSTREAM to run' }, () => {
   const dir = process.env.ARASHI_UPSTREAM + '/Arashi/Game Source/(F:X)/';
   const files = { Blast: 'Blast', Blow: 'Blow', Bonk: 'Bonk 11Khz', Dziung: 'Dziuung', PhazerIn: 'FadeInPhazer', PhazerOut: 'FadeOutPhazer', FallYell: 'FallYell', FallZap: 'FallZap11khz', FlyThru: 'FlyThru', Phazer2: 'Phazer Gun 2', Splitter: 'splitter', Springy: 'Springy', Swoosh: 'Swoosh', Whiz: 'whiz', Zroom: 'Zrooming 11khz', ZZFreeLife: 'ZZFreeLife', ZZSuperZap: 'ZZSuperZap' };
   for (const [id, f] of Object.entries(files)) {
@@ -234,6 +235,46 @@ test('effects are not the original recordings: low correlation with each upstrea
     }
     assert.ok(best < 0.3, `${id}: correlation ${best.toFixed(3)}`);
   }
+});
+
+// ---- the original recordings (owner decision 2026-12-15) ---------------------------------------------------
+const pack = JSON.parse(read('src/data/arashi-sounds.json'));
+
+test('original sounds: the 17 sounds 1.1.1 plays, at their SKIT 1001 lengths, 7-bit, silence at 64', () => {
+  assert.deepEqual(Object.keys(pack.sounds), SOUND_IDS.filter((id) => !UNREACHED.includes(id)));
+  assert.ok(Math.abs(pack.rate - ORIGINAL_RATE) < 1e-6);
+  const set = originalSounds(pack);
+  for (const id of Object.keys(pack.sounds)) {
+    const raw = Buffer.from(pack.sounds[id], 'base64');
+    assert.equal(raw.length, LENGTHS[id], id);
+    assert.ok(raw.every((v) => v <= 127), id + ' is 7-bit');
+    const f = set(id);
+    assert.equal(f.length, LENGTHS[id]);
+    assert.equal(f[0], (raw[0] - 64) / 64);
+    assert.equal(set(id), f, 'decoded once');
+  }
+  assert.equal(set('Swish'), null, 'never played in 1.1.1, so not shipped');
+  assert.match(pack.provenance.decision, /Owner decision 2026-12-15/);
+});
+
+test('original sounds equal the upstream sound files with the lowest bit dropped, as the Sound Kit stores them', { skip: !process.env.ARASHI_UPSTREAM && 'set ARASHI_UPSTREAM to run' }, () => {
+  const dir = process.env.ARASHI_UPSTREAM + '/Arashi/Game Source/(F:X)/';
+  const files = { Blast: 'Blast', Blow: 'Blow', Bonk: 'Bonk 11Khz', Dziung: 'Dziuung', PhazerIn: 'FadeInPhazer', PhazerOut: 'FadeOutPhazer', FallYell: 'FallYell', FallZap: 'FallZap11khz', FlyThru: 'FlyThru', Phazer2: 'Phazer Gun 2', Splitter: 'splitter', Springy: 'Springy', Swoosh: 'Swoosh', Whiz: 'whiz', Zroom: 'Zrooming 11khz', ZZFreeLife: 'ZZFreeLife', ZZSuperZap: 'ZZSuperZap' };
+  for (const [id, f] of Object.entries(files)) assert.deepEqual(Buffer.from(pack.sounds[id], 'base64'), Buffer.from(readFileSync(dir + f).map((v) => v >> 1)), id);
+});
+
+test('engine: the original set plays the recordings; switching sets stops what plays and reloads', () => {
+  const set = originalSounds(pack);
+  const contexts = [];
+  const e = new AudioEngine({ createContext: () => { const c = new FakeContext(); contexts.push(c); return c; }, sounds: set });
+  e.unlock();
+  e.handle(calls('Blast', 'A999'), 0);
+  assert.equal(contexts[0].started[0].buffer.data, set('Blast'));
+  e.useSounds(renderSound);
+  assert.equal(contexts[0].started[0].stopped, true);
+  e.handle(calls('Bonk', 'A1'), 10);
+  assert.equal(contexts[0].started[1].buffer.length, LENGTHS.Bonk);
+  assert.notEqual(contexts[0].started[1].buffer.data, set('Bonk'));
 });
 
 // ---- the Web Audio adapter -------------------------------------------------------------------------------

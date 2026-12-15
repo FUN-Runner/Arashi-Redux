@@ -15,13 +15,16 @@ import { InputState, packInput, MOUSE_MODES } from './input.mjs';
 import { Storage, MemoryStore } from './storage.mjs';
 import { AudioEngine } from '../audio/engine.mjs';
 import { SOUND_IDS, UNREACHED } from '../audio/sounds.mjs';
+import { originalSounds } from '../audio/originals.mjs';
+import { renderSound } from '../audio/synth.mjs';
 
 const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Space', 'KeyE'];
 const TICK_MS = 1000 / 60.15;                    // one Macintosh tick
 const MAX_STEPS_PER_FRAME = 8;                   // a longer stall is dropped, not replayed
 const VOLUME_KEYS = { '-': -1, '_': -1, '=': 1, '+': 1 };   // GameEvent.c: SKVolume(volume -/+ 1), 0 to 8
 
-export function startApp(data, win = window) {
+// soundPack: the original sound effects (arashi-sounds.json), or null to have only the authored ones.
+export function startApp(data, win = window, soundPack = null) {
   const doc = win.document, $ = (id) => doc.getElementById(id);
   const canvas = $('screen'), ctx = canvas.getContext('2d');
   const overlay = $('overlay'), heading = $('panel-heading'), text = $('panel-text'), primary = $('primary');
@@ -29,7 +32,7 @@ export function startApp(data, win = window) {
   const gameModeSelect = $('game-mode'), fuseScores = $('fuse-scores'), saveButton = $('save-game'), endButton = $('end-game');
   const shellOptions = $('shell-options'), status = $('status');
   const masterVolume = $('master-volume'), sfxVolume = $('sfx-volume'), muted = $('muted'), loudSounds = $('loud-sounds');
-  const audioMixing = $('audio-mixing'), soundCheck = $('sound-check'), soundPlay = $('sound-play'), audioState = $('audio-state');
+  const soundSet = $('sound-set'), audioMixing = $('audio-mixing'), soundCheck = $('sound-check'), soundPlay = $('sound-play'), audioState = $('audio-state');
   const params = new URLSearchParams(win.location.search);
   // Review starts (?level=N, ?seed=N) skip the title and level select and never touch the tables.
   const review = params.has('level') || params.has('seed') ? { level: Math.max(1, Math.trunc(Number(params.get('level')) || 1)), seed: params.has('seed') ? Number(params.get('seed')) : null } : null;
@@ -40,8 +43,10 @@ export function startApp(data, win = window) {
   const settings = storage.loadSettings();
   const records = storage.loadRecords();
   const input = new InputState();
+  const originals = soundPack ? originalSounds(soundPack) : null;
+  const soundsFor = (name) => (name === 'original' && originals ? originals : renderSound);
   let audio;
-  try { audio = new AudioEngine({ settings }); } catch { audio = new AudioEngine({ createContext: null, settings }); }
+  try { audio = new AudioEngine({ settings, sounds: soundsFor(settings.soundSet) }); } catch { audio = new AudioEngine({ createContext: null, settings }); }
   let audioClock = 0;                               // game time in seconds: the steps' ticks, never the wall clock
   const options = { ...DEFAULT_OPTIONS };
   const selectMemory = { thelevel: 0 };            // STLevelSelect.c keeps it in a static variable
@@ -63,6 +68,8 @@ export function startApp(data, win = window) {
     muted.checked = settings.muted;
     loudSounds.checked = settings.loudSounds;
     audioMixing.value = settings.audioMixing;
+    soundSet.value = originals ? settings.soundSet : 'authored';
+    soundSet.querySelector('option[value=original]').disabled = !originals;
   }
   function readOptions() {
     settings.mouseMode = modeSelect.value;
@@ -81,7 +88,9 @@ export function startApp(data, win = window) {
     settings.muted = muted.checked;
     settings.loudSounds = loudSounds.checked;
     settings.audioMixing = audioMixing.value === 'layered' ? 'layered' : 'classic';
+    if (originals) settings.soundSet = soundSet.value === 'authored' ? 'authored' : 'original';
     audio.apply(settings);
+    audio.useSounds(soundsFor(settings.soundSet));
     showAudioState();
     if (screen instanceof Game) {
       Object.assign(screen.options, { absMove: options.absMove, rotationType: options.rotationType, sensitivity: options.sensitivity });
@@ -302,7 +311,7 @@ export function startApp(data, win = window) {
     stepScreen();
     draw();
   });
-  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores, muted, loudSounds, audioMixing]) control.addEventListener('change', readOptions);
+  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores, muted, loudSounds, audioMixing, soundSet]) control.addEventListener('change', readOptions);
   for (const control of [masterVolume, sfxVolume]) control.addEventListener('input', readOptions);
   for (const id of SOUND_IDS) {
     if (UNREACHED.includes(id)) continue;

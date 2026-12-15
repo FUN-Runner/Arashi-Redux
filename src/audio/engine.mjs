@@ -20,8 +20,8 @@ function defaultContext() {
 
 export class AudioEngine {
   // createContext: () => AudioContext, or null when there is none (tests pass a fake).
-  // sounds: id -> Float32Array at SYNTH_RATE (default: the authored effects). A verified set of
-  // original sounds could be passed here later without any other change.
+  // sounds: id -> Float32Array at SYNTH_RATE, 11127.27 Hz: the original recordings
+  // (originals.mjs) or the authored effects (synth.mjs, the default here).
   constructor({ createContext = defaultContext(), sounds = renderSound, settings = {} } = {}) {
     this.createContext = createContext;
     this.sounds = sounds;
@@ -155,6 +155,14 @@ export class AudioEngine {
     src.start();
     this.sources.preview = src;
     return true;
+  }
+
+  // Switch sound sets (original recordings or authored effects): what is playing stops.
+  useSounds(sounds) {
+    if (sounds === this.sounds) return;
+    this.stopAll();
+    this.sounds = sounds;
+    this.buffers.clear();
   }
 
   get trace() { return this.kit.trace; }
