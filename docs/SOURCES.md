@@ -15,12 +15,12 @@ JavaScript remake using three.js 0.128, Vue 2, webpack/Vue CLI. Tree includes su
 ## Further research / acceptance gate
 - Pin exact upstream commits, inventory AppleDouble resources and identify original shape/level data, timing, palettes, sound format and license provenance.
 - Compare original playable release or reliable footage/manuals; record discrepancies and unknowns.
-- Search other permissively licensed Arashi/Tempest ports and vector engines; document license, exact revision, useful modules and risks before copying.
+- Search other GPLv2-compatible Arashi/Tempest ports and vector engines; document license, exact revision, useful modules and risks before copying.
 - Create fidelity matrix with source file/function, expected behavior, implementation/test and evidence. Original Arashi outranks secondary projects.
 - No original game binaries or third-party assets imported yet. No gameplay code or tests exist yet.
 
 ## Additional reference: ArashiJS
-https://github.com/stephank/arashi-js — pinned cb8c908591e8c73cd23508d177c9803325b7d12b. README states incomplete JS/HTML5 port of Arashi, GPL v2. Includes grid, vector toolkit, sounds as WAV, enemy subset and resource extraction tools. High-value cross-check for browser conversion; no code/assets copied. GPL incorporation would change distributed-work licensing obligations; use original MIT archive and independent implementations unless owner expressly chooses otherwise. Audio provenance must be checked independently.
+https://github.com/stephank/arashi-js — pinned cb8c908591e8c73cd23508d177c9803325b7d12b. README states incomplete JS/HTML5 port of Arashi, GPL v2. Includes grid, vector toolkit, sounds as WAV, enemy subset and resource extraction tools. Priority reuse candidate under the owner-approved GPLv2 software policy; no code/assets imported yet. HACKING.md identifies snd/ as original WAV PCM sound conversions. Audit attribution, file-level provenance and source compatibility, then selectively reuse suitable components. Original Macintosh Arashi remains authoritative. See docs/LICENSING.md and THIRD_PARTY.md.
 
 ## Original-release reference candidates
 - https://www.macintoshrepository.org/5615-arashi-including-s-t-o-r-m- lists Arashi 1.1.1 and a separate ArashiSource11d2 archive; useful for reconciling version difference. Archive not downloaded or executed here.
