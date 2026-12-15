@@ -136,7 +136,7 @@ await page.selectOption('#mouse-mode', 'directional'); await page.selectOption('
 ok(await page.evaluate(() => { const o = window.__arashi.game.options; return o.absMove === false && o.sensitivity === 7; }), 'mouse mode and sensitivity reach the game');
 await page.selectOption('#mouse-mode', 'left-clockwise'); await page.locator('#reverse-keys').check();
 ok(await page.evaluate(() => { const a = window.__arashi; return a.game.options.absMove === true && a.game.options.rotationType === 1 && a.input.reverseKeys === true; }), 'rotary direction and reversed keys reach the game');
-ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v3')).mouseMode === 'left-clockwise'), 'control choices are remembered');
+ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v5')).mouseMode === 'left-clockwise'), 'control choices are remembered');
 await page.click('#primary');
 await waitFor((x) => x.mode === 'running' && x.phase === 'play' && x.heroState === 0, 'resume with reversed keys', 20000);
 const beforeReverse = (await state()).rawpos;
@@ -394,7 +394,7 @@ ok((await audio()).played === pausedPlayed, 'nothing plays while paused');
 await page.locator('#muted').check();
 await page.fill('#master-volume', '40');
 await page.dispatchEvent('#master-volume', 'input');
-ok(await page.evaluate(() => { const st = JSON.parse(localStorage.getItem('arashi-redux.settings.v3')); return st.version === 3 && st.muted === true && st.masterVolume === 40; }), 'sound settings stored (v3)');
+ok(await page.evaluate(() => { const st = JSON.parse(localStorage.getItem('arashi-redux.settings.v5')); return st.version === 5 && st.muted === true && st.masterVolume === 40; }), 'sound settings stored (v5)');
 ok(/muted/i.test(await page.textContent('#audio-state')), 'the page shows muted');
 await shot('26-sound-settings');
 await page.locator('#muted').uncheck();
@@ -415,11 +415,58 @@ await page.click('#sound-play');
 ok(await page.evaluate(() => !!window.__arashi.audio.sources.preview), 'sound check plays the chosen effect');
 ok((await audio()).played === before, 'the sound check is outside the game\'s channels');
 await page.selectOption('#sound-set', 'authored');
-ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v3')).soundSet === 'authored' && window.__arashi.audio.buffers.size === 0), 'switching to the new effects is stored and reloads the sounds');
+ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v5')).soundSet === 'authored' && window.__arashi.audio.buffers.size === 0), 'switching to the new effects is stored and reloads the sounds');
 await page.click('#sound-play');
 ok(await page.evaluate(() => window.__arashi.audio.buffers.get('Springy').length === 7078), 'the new effects play (same length as the original)');
 await page.selectOption('#sound-set', 'original');
-const foreign = requests.filter((u) => !u.startsWith('file://') || !u.split('?')[0].endsWith('/dist/index.html'));
+// ---- Display (M3C, approved): Classic renderer, Dynamic background and title B by default; Redux,
+// other backgrounds, the original title and reduced flashing selectable; presets; reduced motion;
+// the backing-store cap; then the visual lab page. ----
+await page.goto(plain);
+ok(await page.evaluate(() => { const st = window.__arashi.settings; return st.look === 'classic' && st.background === 'dynamic' && st.titleTreatment === 'outline' && st.glow === 40 && st.thickness === 125 && st.trails === 0 && st.explicit.length === 0; }), 'approved defaults: Classic, Dynamic, title B (Redux values 40 / 125 / trails off)');
+ok(await page.evaluate(() => document.getElementById('glow').disabled && document.getElementById('background').value === 'dynamic' && document.getElementById('title-treatment').value === 'outline'), 'the form shows the defaults; effect sliders off in Classic');
+await page.click('#primary');
+await waitShell((x) => x.kind === 'TitleSequence', 'title');
+for (let i = 0; i < 400 && !(await page.evaluate(() => window.__arashi.brand.lines.length > 0)); i++) await page.waitForTimeout(50);
+ok(await page.evaluate(() => window.__arashi.brand.kind === 'outline' && window.__arashi.brand.lines.length > 0 && !!window.__arashi.screen.logo), 'title B appears under the original logo with the Classic renderer');
+await page.waitForTimeout(1200);                // let the mark finish its reveal
+await shot('30-title-B-default-classic');
+for (let i = 0; i < 300 && (await page.evaluate(() => !!window.__arashi.screen.logo)); i++) await page.waitForTimeout(50);
+ok(await page.evaluate(() => !window.__arashi.screen.logo && window.__arashi.brand.lines.length === 0), 'the mark goes with the logo');
+await page.keyboard.press('KeyP');
+const dprBefore = await page.evaluate(() => document.getElementById('screen').width);
+await page.selectOption('#look', 'redux');
+await page.selectOption('#reduce-flashing', 'strict');
+ok(await page.evaluate(() => { const st = JSON.parse(localStorage.getItem('arashi-redux.settings.v5')); return st.look === 'redux' && st.reduceFlashing === 'strict' && st.explicit.includes('look') && st.explicit.includes('reduceFlashing') && !st.explicit.includes('background'); }), 'chosen display settings are stored as chosen (v5); the rest still follow the defaults');
+ok(await page.evaluate(() => !document.getElementById('glow').disabled && window.__arashi.display.flashMode === 'strict'), 'Redux sliders on; no full-screen flashes');
+ok(await page.evaluate(() => { const c = document.getElementById('screen'), r = c.getBoundingClientRect(); return c.width <= r.width * 2 + 1 && c.width * c.height <= 8.4e6; }), 'Redux backing store within the cap (' + dprBefore + ' px wide before)');
+await page.click('#preset-original');
+ok(await page.evaluate(() => { const st = window.__arashi.settings; return st.look === 'classic' && st.background === 'black' && st.titleTreatment === 'classic' && ['look', 'background', 'titleTreatment'].every((k) => st.explicit.includes(k)); }), 'Original look preset: Classic, black, original title, kept as chosen');
+await page.click('#preset-default');
+ok(await page.evaluate(() => { const st = window.__arashi.settings; return st.look === 'classic' && st.background === 'dynamic' && st.titleTreatment === 'outline' && st.reduceFlashing === 'auto' && st.explicit.length === 0; }), 'Default look restores the defaults');
+await page.emulateMedia({ reducedMotion: 'reduce' });
+await page.waitForTimeout(100);
+ok(await page.evaluate(() => window.__arashi.display.prefersReducedMotion && window.__arashi.display.flashMode === 'strict'), 'Auto: no full-screen flashes under the system reduced-motion setting');
+await page.emulateMedia({ reducedMotion: 'no-preference' });
+await page.waitForTimeout(100);
+ok(await page.evaluate(() => window.__arashi.display.flashMode === 'off'), 'Auto without it: flashes as the original');
+
+// The visual lab page.
+const lab = 'file://' + fileURLToPath(new URL('../dist/visual-lab.html', import.meta.url)).split('/').map(encodeURIComponent).join('/');
+await page.goto(lab + '?scene=level-40&view=looks&look=redux');
+await page.waitForFunction(() => window.__lab && window.__lab.ready);
+ok(await page.evaluate(() => document.querySelectorAll('canvas.shot').length === 2 && window.__lab.panels[0].settings.title === 'classic' && window.__lab.panels[0].settings.background === 'black' && window.__lab.panels[1].settings.look === 'redux'), 'lab: the Original look beside Redux');
+await page.click('#step'); await page.click('#step');
+ok(await page.evaluate(() => window.__lab.panels.every((p) => p.steps === 2) && JSON.stringify(window.__lab.panels[0].scene.snapshot()) === JSON.stringify(window.__lab.panels[1].scene.snapshot())), 'lab: both panels step the same game');
+await page.selectOption('#scene', 'title-logo'); await page.selectOption('#title', 'segment');
+ok(await page.evaluate(() => location.search.includes('scene=title-logo') && location.search.includes('title=segment') && window.__lab.panels[1].brand.lines.length > 0), 'lab: the address follows the settings; candidate C shown');
+await page.selectOption('#view', 'flash'); await page.selectOption('#scene', 'superzap');
+ok(await page.evaluate(() => { const [a, b] = window.__lab.panels; return a.jump > 0.5 && b.jump <= 0.061 && b.display.flashMode === 'strict'; }), 'lab: the superzap flash, as is and with no full-screen flashes');
+await page.click('#play'); await page.waitForTimeout(500); await page.click('#play');
+ok(await page.evaluate(() => window.__lab.panels[0].steps > 3), 'lab: play runs the scene');
+await shot('31-visual-lab');
+
+const foreign = requests.filter((u) => !u.startsWith('file://') || !/\/dist\/(index|visual-lab)\.html$/.test(u.split('?')[0]));
 ok(foreign.length === 0, 'no requests beyond the page itself (' + requests.length + ' page loads; other: ' + foreign.join(', ') + ')');
 
 const version = browser.version();

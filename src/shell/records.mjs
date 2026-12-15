@@ -3,9 +3,13 @@
 // The defaults are the shipped resources: SCOR 128 / 129 (tables), SVGM 128 / 129 (saved games).
 
 export const RECORDS_VERSION = 1;
-export const SETTINGS_VERSION = 3;
+export const SETTINGS_VERSION = 5;
 export const AUDIO_MIXING = ['classic', 'layered'];
 export const SOUND_SET_NAMES = ['original', 'authored'];
+export const LOOK_NAMES = ['classic', 'redux'];
+export const BACKGROUND_NAMES = ['black', 'subtle', 'dynamic'];
+export const REDUCE_FLASHING_NAMES = ['auto', 'off', 'on', 'strict'];
+export const TITLE_NAMES = ['classic', 'rule', 'outline', 'segment'];
 export const MOUSE_MODE_NAMES = ['right-clockwise', 'left-clockwise', 'up-clockwise', 'down-clockwise', 'directional'];
 
 const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
@@ -23,6 +27,11 @@ export function defaultSettings() {
     version: SETTINGS_VERSION, mouseMode: 'right-clockwise', sensitivity: 4, reverseKeys: false, restart: 0, showFuseScores: true,
     // Sound (M3B). Sound on and loud sounds on, as DFLT 128 of the shipped game (soundOff 0, noLoudSounds 0).
     masterVolume: 70, sfxVolume: 100, muted: false, loudSounds: true, audioMixing: 'classic', soundSet: 'original',
+    // Display (M3C, owner approval 2026-12-15): the Classic renderer, the Dynamic background and title
+    // B by default; Redux optional with the PMO's starting values. Reduced flashing follows the system's
+    // reduced-motion setting unless set. explicit: the display settings the player has chosen; every
+    // other display setting follows the current defaults, so a later change of default reaches it.
+    ...visualDefaults(), explicit: [],
   };
 }
 
@@ -56,7 +65,18 @@ export function checkRecords(raw, data) {
 }
 
 // Settings version 1 (M2A input options) had only the three control choices; version 2 (M3A) added
-// the mode and Show Fuseball Scores; version 3 (M3B) adds sound. Older versions take the new defaults.
+// the mode and Show Fuseball Scores; version 3 (M3B) sound; version 4 (the M3C review candidate) the
+// display settings; version 5 (M3C final) records which display settings were chosen.
+export const VISUAL_KEYS = ['look', 'background', 'glow', 'thickness', 'particles', 'trails', 'reduceFlashing', 'titleTreatment'];
+export function visualDefaults() {
+  return { look: 'classic', background: 'dynamic', glow: 40, thickness: 125, particles: 40, trails: 0, reduceFlashing: 'auto', titleTreatment: 'outline' };
+}
+// What the M3C review candidate (settings v4) used as defaults. It saved every value, so a v4 value is
+// taken as the player's choice only when it differs from these; equal values get today's defaults.
+export const V4_VISUAL_DEFAULTS = { look: 'classic', background: 'black', glow: 50, thickness: 150, particles: 40, trails: 0, reduceFlashing: 'auto', titleTreatment: 'classic' };
+// The exact original presentation, for purists: Classic renderer, black background, original title.
+export const ORIGINAL_PRESET = { look: 'classic', background: 'black', titleTreatment: 'classic' };
+
 function audioDefaults(def) {
   return { masterVolume: def.masterVolume, sfxVolume: def.sfxVolume, muted: def.muted, loudSounds: def.loudSounds, audioMixing: def.audioMixing, soundSet: def.soundSet };
 }
@@ -68,6 +88,8 @@ export function checkSettings(raw) {
   const src = { ...raw };
   if (raw.version === undefined || raw.version === 1) { migrated = true; src.restart = 0; src.showFuseScores = true; }
   if (raw.version === undefined || raw.version === 1 || raw.version === 2) { migrated = true; Object.assign(src, audioDefaults(def)); }
+  if (raw.version === undefined || raw.version === 1 || raw.version === 2 || raw.version === 3) { migrated = true; Object.assign(src, visualDefaults(), { explicit: [] }); }
+  else if (raw.version === 4) { migrated = true; src.explicit = VISUAL_KEYS.filter((k) => raw[k] !== undefined && raw[k] !== V4_VISUAL_DEFAULTS[k]); }
   else if (raw.version !== SETTINGS_VERSION) { problems.push('settings: unknown version'); return { settings: def, problems, migrated: false }; }
   const out = { ...def };
   if (MOUSE_MODE_NAMES.includes(src.mouseMode)) out.mouseMode = src.mouseMode; else if (src.mouseMode !== undefined) problems.push('settings.mouseMode');
@@ -79,5 +101,16 @@ export function checkSettings(raw) {
   for (const k of ['muted', 'loudSounds']) if (typeof src[k] === 'boolean') out[k] = src[k]; else problems.push('settings.' + k);
   if (AUDIO_MIXING.includes(src.audioMixing)) out.audioMixing = src.audioMixing; else problems.push('settings.audioMixing');
   if (SOUND_SET_NAMES.includes(src.soundSet)) out.soundSet = src.soundSet; else if (src.soundSet !== undefined) problems.push('settings.soundSet');
+  // Display: only chosen values are kept; the rest take the current defaults.
+  const explicit = Array.isArray(src.explicit) ? src.explicit.filter((k, i, a) => VISUAL_KEYS.includes(k) && a.indexOf(k) === i) : [];
+  if (src.explicit !== undefined && !Array.isArray(src.explicit)) problems.push('settings.explicit');
+  out.explicit = [];
+  const valid = {
+    look: (v) => LOOK_NAMES.includes(v), background: (v) => BACKGROUND_NAMES.includes(v), reduceFlashing: (v) => REDUCE_FLASHING_NAMES.includes(v),
+    titleTreatment: (v) => TITLE_NAMES.includes(v), glow: (v) => isInt(v, 0, 100), thickness: (v) => isInt(v, 50, 300), particles: (v) => isInt(v, 0, 100), trails: (v) => isInt(v, 0, 60),
+  };
+  for (const k of explicit) {
+    if (valid[k](src[k])) { out[k] = src[k]; out.explicit.push(k); } else problems.push('settings.' + k);
+  }
   return { settings: out, problems, migrated };
 }
