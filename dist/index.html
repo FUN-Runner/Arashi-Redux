@@ -964,6 +964,10 @@ const FuseWaiting = 0, FuseBrownian = 1, FuseWarp = 2, FuseEdge = 3;
 // STFloatingScores.c: a floating score stays 40 steps, drawn at Getfontscale() = 2 on 640 x 480.
 const FLSCORE_AGE = 40;
 const FLSCORE_SCALE = 2;
+// VAStarfield.c
+const MAXSTARS = 75;
+const NEWSTARS = 2;
+const STARSPEED = 5;
 const ARRIVALSPEED = 8;
 const CENTERSTARTRATIO = 96;
 const HERO_SHIFTS = [1, 2, 3, 4, 4, 5, 6, 7];
@@ -1035,6 +1039,15 @@ class Game {
     for (let i = 0; i < MAXPULSARS; i++) this.pulsars.push({ state: INACTIVE, pulscounter: 0, lane: 0, levelF: 0, vertex: 0, mirror: 0, rotation: 0, direction: 0 });
     this.activePulsars = 0;
     this.pulsarPower = 0;
+    // The starfield shown while a new field is built (VAStarfield.c). The twist values carry over
+    // from field to field as in the original; they start at 0 for a new game.
+    this.megaStars = [];
+    this.starTwist = [0, 0];
+    this.newStarTwist = [0, 0];
+    this.oldStarTwist = [0, 0];
+    this.twister = 0;
+    this.introPlan = [];
+    this.introRides = 0;
     this.flScores = [];
     for (let i = 0; i < MAXFLSCORES; i++) this.flScores.push({ age: 0, score: 0, x: 0, y: 0, scale: 0 });
     this.fsCount = 0;
@@ -1062,6 +1075,11 @@ class Game {
   lineTo(x, y) { if (this.va.color !== 7) this.dl.lines.push(this.va.x, this.va.y, x, y, this.va.color); this.va.x = x; this.va.y = y; }
   line(x1, y1, x2, y2) { if (this.va.color !== 7) this.dl.lines.push(x1, y1, x2, y2, this.va.color); }
   spot(x, y) { if (this.va.color !== 7) this.dl.spots.push(x, y, this.va.color); }
+  safeSpot(x, y) {                               // VASafeSpot: nothing within 2 pixels of the frame edge
+    const f = this.grid.frame;
+    if (x <= f.left || x >= f.right - 2 || y - 1 <= f.top || y - 1 >= f.bottom - 2) return;
+    this.spot(x, y);
+  }
   pixel(x, y) {
     const f = this.grid.frame;
     if (this.va.color !== 7 && x >= f.left && x < f.right && y >= f.top && y < f.bottom) this.dl.pixels.push(x, y, this.va.color);
@@ -1099,6 +1117,7 @@ class Game {
     this.doomsdayField();
     this.grid = createGrid(this.data.shapes[this.level.lvField]);          // CreateFit
     this.colors = this.starColors();
+    this.openStars();
     this.message = H.flags & ShowSuperZapMsgMask ? 'SUPERZAPPER RECHARGE' : '';
     this.fieldVisible = false;
     this.fieldDistance = FIELDSTART;
@@ -1124,6 +1143,7 @@ class Game {
     H.flags &= FLAGSMASK - ShowSuperZapMsgMask;
     this.grid = createGrid(this.data.shapes[this.level.lvField]);
     this.colors = this.starColors();
+    this.openStars();
     this.message = '';
     this.fieldVisible = false;
     this.fieldDistance = FIELDSTART;
@@ -1132,10 +1152,82 @@ class Game {
     H.flags |= ShowSuperZapMsgMask;
   }
 
+  // The steps CreateFit and MakeSpots spend on the starfield before the field flies in, one entry
+  // per VAStep (StarStep feeds and moves the stars; StarsOut only moves them), in source order.
+  starfieldPlan() {
+    const n = this.grid.numsegs, plan = [];
+    for (let i = 0; i < n; i++) plan.push('starstep');          // CreateFit: first pass over the shape
+    plan.push('twist');                                          // NewStarTwist = the field's offsets
+    for (let i = 0; i < n; i++) plan.push('starstep');          // second pass, building the outline
+    for (let i = 0; i <= n; i++) if (!(i & 7)) plan.push('starstep');   // lane selection tables
+    plan.push('starstep', 'msgoff', 'starstep', 'starstep');    // DoZapRecharge(0) after the first
+    for (let i = 0; i < 4; i++) plan.push('starstep');          // MakeSpots: depths 0, 32, 64, 96
+    for (let i = 0; i < 8; i++) plan.push('starsout');          // MakeSpots: centre tables, no new stars
+    return plan;
+  }
+
+  openStars() {
+    this.starTwist = [0, 0];
+    this.megaStars = [];
+    this.introPlan = this.starfieldPlan();
+    this.introRides = 0;
+  }
+
+  feedStars() {
+    if (this.megaStars.length < MAXSTARS) {
+      const f = this.grid.frame, count = Math.min(NEWSTARS, MAXSTARS - this.megaStars.length);
+      for (let i = 0; i < count; i++) {
+        const x = (this.fastRng.posRandom() % f.right) - (f.right >> 1) + this.starTwist[0];
+        const y = (this.fastRng.posRandom() % f.bottom) - (f.bottom >> 1) + this.starTwist[1];
+        this.megaStars.push({ x, y, z: DEPTH + STARTDEPTH });
+      }
+    }
+  }
+
+  rideStars() {
+    const f = this.grid.frame;
+    if (this.starTwist[0] !== this.newStarTwist[0] || this.starTwist[1] !== this.newStarTwist[1]) {
+      this.twister++;                            // swing the star centre to the new field over 32 steps
+      for (let k = 0; k < 2; k++) this.starTwist[k] = this.oldStarTwist[k] + (((this.newStarTwist[k] - this.oldStarTwist[k]) * this.twister) >> 5);
+    } else {
+      this.oldStarTwist = this.starTwist.slice();
+      this.twister = 0;
+    }
+    const mx = (f.right >> 1) + this.starTwist[0], my = (f.bottom >> 1) + this.starTwist[1];
+    for (let i = 0; i < this.megaStars.length; i++) {
+      const st = this.megaStars[i];
+      const x = Math.trunc(((st.x - this.starTwist[0]) * STARTDEPTH) / st.z) + mx;
+      const y = Math.trunc(((st.y - this.starTwist[1]) * STARTDEPTH) / st.z) + my;
+      if (x <= 0 || x >= f.right || y <= 0 || y >= f.bottom || st.z <= STARSPEED) {
+        this.megaStars[i] = this.megaStars[this.megaStars.length - 1];
+        this.megaStars.pop();
+        i--;
+      } else {
+        // Far stars use the dim end of the fade, near ones the bright end; colour 7 is not drawn.
+        this.va.color = st.z < STARTDEPTH * 2 ? 0 : Math.trunc(((st.z - STARTDEPTH) * 7) / (DEPTH - 1));
+        this.safeSpot(x, y);
+        st.z -= STARSPEED;
+      }
+    }
+  }
+
   stepIntro() {
-    // MakeSpots: the field rides in from FIELDSTART, FIELDADVANCE closer per step.
+    // CreateFit: starfield while the new field is being built.
+    while (this.introPlan.length) {
+      const op = this.introPlan.shift();
+      if (op === 'starstep') { this.feedStars(); this.rideStars(); return; }
+      if (op === 'twist') { this.newStarTwist = [this.grid.outline.xoff, this.grid.outline.yoff]; continue; }
+      if (op === 'msgoff') { this.message = ''; continue; }
+      if (op === 'starsout') {                   // no frame at all once every star has gone
+        if (this.megaStars.length) this.rideStars();
+        if (this.megaStars.length) return;
+      }
+    }
+    // MakeSpots: the field rides in from FIELDSTART, FIELDADVANCE closer per step; the stars keep
+    // moving during the first 2 x lanes steps of it.
     if (this.introStage === 0) {
       this.fieldRide(-FIELDADVANCE);
+      if (this.introRides++ < 2 * this.grid.numsegs && this.megaStars.length) this.rideStars();
       if (this.fieldDistance === 0) this.introStage = 1;
     } else if (this.introStage === 1) {
       this.fieldRide(-FIELDADVANCE);
@@ -1144,6 +1236,7 @@ class Game {
       this.fieldVisible = true;
       this.colors = this.levelClot();
       this.message = '';
+      this.megaStars = [];                       // CloseStars
       this.removeLife();
       this.stInitialize();
       this.phase = 'play';
@@ -1254,6 +1347,8 @@ class Game {
     } else {
       // STFlyOutLoop
       this.colors = this.starColors();
+      this.starTwist = [0, 0];                   // OpenStars, without any stars fed
+      this.megaStars = [];
       this.level.totalCount = 0;
       this.level.flCount = 0;
       this.fieldDistance = 0;
@@ -2743,6 +2838,7 @@ class Game {
       fuseballs: this.fuseballs.map((b) => ({ ...b })), numBalls: this.numBalls, fuseoff: this.fuseoff.map((r) => r.slice()), fastSeed: this.fastRng.seed,
       pulsars: this.pulsars.map((p) => ({ ...p })), activePulsars: this.activePulsars, pulsarPower: this.pulsarPower,
       flScores: this.flScores.map((f) => ({ ...f })), fsCount: this.fsCount, fsStart: this.fsStart, fsDrawn: this.fsDrawn.map((d) => ({ ...d })),
+      megaStars: this.megaStars.map((st) => ({ ...st })), starTwist: this.starTwist.slice(), newStarTwist: this.newStarTwist.slice(), oldStarTwist: this.oldStarTwist.slice(), twister: this.twister, introPlan: this.introPlan.slice(), introRides: this.introRides,
       spikers: this.spikers.slice(0, this.grid.numsegs).map((s) => ({ ...s })), spikeRotAngle: this.spikeRotAngle,
       messageSteps: this.messageSteps, message: this.message, flyField: this.flyField, flySpike: this.flySpike,
       shots: this.shots.map((s) => ({ ...s })),
