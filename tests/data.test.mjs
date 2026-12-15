@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { extractGameData, serialize, PROVENANCE } from '../tools/extract-game-data.mjs';
+import { extractGameData, extractSounds, serialize, PROVENANCE } from '../tools/extract-game-data.mjs';
 import { data } from './helpers.mjs';
 
 const inventory = JSON.parse(readFileSync(new URL('../research/arashi-resource-inventory.json', import.meta.url), 'utf8'));
@@ -34,4 +34,9 @@ test('re-extraction from the pinned upstream is byte-identical', { skip: !proces
   assert.ok(existsSync(file), 'missing ' + file);
   const fresh = serialize(extractGameData(readFileSync(file)));
   assert.equal(fresh, readFileSync(new URL('../src/data/arashi-data.json', import.meta.url), 'utf8'));
+});
+
+test('re-extraction of the original sounds (SKIT 1001/1002) is byte-identical', { skip: !process.env.ARASHI_UPSTREAM && 'set ARASHI_UPSTREAM to the pinned upstream clone to run this' }, () => {
+  const fresh = serialize(extractSounds(readFileSync(process.env.ARASHI_UPSTREAM + '/' + PROVENANCE.path)));
+  assert.equal(fresh, readFileSync(new URL('../src/data/arashi-sounds.json', import.meta.url), 'utf8'));
 });

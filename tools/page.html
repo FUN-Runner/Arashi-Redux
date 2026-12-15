@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — Classic (M3A review build)</title>
+<title>Arashi Redux — Classic (M3B review build)</title>
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -25,6 +25,8 @@ button,select{font:inherit;color:var(--ink);background:#1a2130;border:1px solid 
 button:disabled{opacity:.5}
 fieldset{border:0;padding:0;margin:.75rem 0}
 fieldset:disabled{opacity:.6}
+input[type=range]{width:7rem;accent-color:var(--accent)}
+#audio-state{font-size:.8rem;color:var(--dim)}
 #status{color:var(--accent);min-height:1.2em}
 #primary{background:var(--accent);color:#111;border-color:var(--accent);font-weight:600;padding:.5rem 1.4rem;letter-spacing:.06em}
 button:focus-visible,select:focus-visible{outline:2px solid #8bd5ff;outline-offset:2px}
@@ -53,6 +55,7 @@ a{color:#8bd5ff}
         <dt>Pause</dt><dd>P, Escape or middle button. Also pauses when the window loses focus.</dd>
         <dt>Title / level select</dt><dd>Click or any key: on. Q or Return: back. Level select also scrolls with the mouse, wheel or arrow keys.</dd>
         <dt>High score</dt><dd>Type up to five letters, or turn the letter ring with the mouse or wheel and click; Return finishes.</dd>
+        <dt>Volume</dt><dd>- and + (as in the original), or the sound settings below.</dd>
       </dl>
       <fieldset id="shell-options" class="row">
         <label>Game <select id="game-mode">
@@ -75,10 +78,27 @@ a{color:#8bd5ff}
         </select></label>
         <label><input id="reverse-keys" type="checkbox"> Reverse keys and wheel</label>
       </div>
+      <fieldset id="sound-options" class="row">
+        <label>Master <input id="master-volume" type="range" min="0" max="100" step="1" value="70"></label>
+        <label>Effects <input id="sfx-volume" type="range" min="0" max="100" step="1" value="100"></label>
+        <label><input id="muted" type="checkbox"> Mute</label>
+        <label><input id="loud-sounds" type="checkbox" checked> Loud sounds (original default)</label>
+        <label>Sounds <select id="sound-set">
+          <option value="original">Original Arashi sounds (default)</option>
+          <option value="authored">New effects made for Arashi Redux</option>
+        </select></label>
+        <label>Mixing <select id="audio-mixing">
+          <option value="classic">Classic: two channels with the original priorities</option>
+          <option value="layered">Layered: every sound plays (not original)</option>
+        </select></label>
+        <label>Sound check <select id="sound-check"></select></label> <button id="sound-play" type="button">Play</button>
+        <span id="audio-state" role="status"></span>
+      </fieldset>
       <p class="hint">Rotary control works like an arcade spinner: "clockwise" is leftward along the bottom of the field, where the ship starts. If left and right feel swapped, pick "left turns clockwise" (and tick Reverse for the keys) or use Directional.</p>
       <details>
         <summary>Credits and licences</summary>
-        <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script, the title and game-over logos, the title pages and messages, the default score tables, the demo recordings and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
+        <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script, the title and game-over logos, the title pages and messages, the sound effects, the default score tables, the demo recordings and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
+        <p>The original sound effects come from the same archive (resource SKIT 1002, as the shipped Arashi 1.1.1 plays them) and are used under its MIT licence below. The alternative "new effects" are made by this page from written recipes for Arashi Redux.</p>
         <p>The segment character tables are adapted from <a href="https://github.com/stephank/arashi-js/tree/cb8c908591e8c73cd23508d177c9803325b7d12b">ArashiJS</a>, © 2010 Stéphan Kochen, GNU GPL version 2.</p>
         <p>Arashi Redux itself is free software under the GNU General Public License, version 2 only, with no warranty. This file is built from readable source; the complete source, build script and tests are in the project repository (<a href="https://github.com/FUN-Runner/Arashi-Redux">FUN-Runner/Arashi-Redux</a>), and the script inside this page is that source, unminified.</p>
         <details><summary>Original Arashi licence (MIT)</summary><pre>__MIT_LICENSE__</pre></details>
@@ -87,7 +107,7 @@ a{color:#8bd5ff}
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span>M3A review build · not the finished game · no sound yet</span></footer>
+<footer><span id="note"></span><span>M3B review build · not the finished game · original Arashi sounds</span></footer>
 <script>
 __SCRIPT__
 </script>

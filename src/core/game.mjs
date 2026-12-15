@@ -13,6 +13,7 @@
 import { ANGLES, DEPTH, ZOOMDEPTH, STARDIVISION, FIELDSTART, FIELDADVANCE, STARTDEPTH, SINS, COSINS, createGrid, fieldRideLines, fieldLines } from './grid.mjs';
 import { VARandomGenerator } from './rng.mjs';
 import { createLevelScript, loadLevel } from './level.mjs';
+import { parseCall } from '../audio/sounds.mjs';
 
 export const MAXSHOTS = 9;
 export const MAXFLIPPERS = 20;
@@ -102,6 +103,7 @@ export class Game {
     this.va = { color: 0, x: 0, y: 0 };
     this.dl = { lines: [], spots: [], pixels: [] };
     this.events = [];
+    this.sounds = [];
     this.shotRotation = 0;
     this.cumulativerr = 0;
     this.explosions = [];
@@ -228,7 +230,13 @@ export class Game {
     const f = this.grid.frame;
     if (this.va.color !== 7 && x >= f.left && x < f.right && y >= f.top && y < f.bottom) this.dl.pixels.push(x, y, this.va.color);
   }
-  sound(name) { this.events.push(name); }
+  // A sound: its name goes into events (what happened this step) and the original's PlayA/PlayB
+  // calls into sounds ('B999!' = PlayB at priority 999, only with loud sounds). Audio reads sounds;
+  // nothing in the game reads either back.
+  sound(id, ...calls) {
+    this.events.push(id);
+    for (const c of calls) this.sounds.push(parseCall(id, c));
+  }
 
   // ---- colours (VAColor.c, VAStarfield.c OpenStars, STFlyThru.c MapFlyColors) ------------------
   clot(id) { return this.data.palettes[id].slice(0, 10).map((c) => c.slice()); }
@@ -428,6 +436,7 @@ export class Game {
     if (this.playback) input = emptyInput();     // the original ignores the controls during a demo
     this.dl = { lines: [], spots: [], pixels: [] };
     this.events = [];
+    this.sounds = [];
     const H = this.hero, L = this.level;
     switch (this.phase) {
       case 'intro':
@@ -555,7 +564,7 @@ export class Game {
   }
 
   startFlyThru() {
-    this.sound('FlyThru');
+    this.sound('FlyThru', 'A999', 'B999!');
     this.phase = 'fly';
   }
 
@@ -634,7 +643,7 @@ export class Game {
     if (H.score > H.freeLives) {
       if (H.lives < MAXLIVES || (H.lives <= MAXLIVES && H.state === HeroFlying)) {
         if (H.flags & 0x0010) {
-          this.sound('ZZFreeLife');
+          this.sound('ZZFreeLife', 'B999', ...(H.state !== HeroFlying ? ['A999!'] : []));
           H.flags |= 0x0001;                 // start the colour flash
         }
         this.addLife();
@@ -700,28 +709,28 @@ export class Game {
     const H = this.hero;
     if (status & FlipMask) {
       H.state = HeroDropping;
-      this.sound('FallYell');
+      this.sound('FallYell', 'B999', 'A999!');
     } else if (status & PulsMask) {
       H.state = HeroPostMortem;
       H.timer = POSTMORTEMTIMER;
       this.crackPlayer();
       this.nukePlayer();
-      this.sound('FallZap');
+      this.sound('FallZap', 'B999', 'B999!');
     } else if (status & FuseMask) {
       H.state = HeroDisintegrating;
       H.timer = NEXTBLOWTIMER;
       this.nukePlayer();
-      this.sound('FallZap');
+      this.sound('FallZap', 'B999', 'B999!');
     } else if (status & PlasMask) {
       H.state = HeroDisintegrating;
       H.timer = NEXTBLOWTIMER;
       this.nukePlayer();
-      this.sound('PhazerOut');
+      this.sound('PhazerOut', 'B999', 'A999');
     } else if (status & SpikeMask) {
       H.state = HeroPostMortem;
       H.timer = POSTMORTEMTIMER;
       this.crackPlayer();
-      this.sound('FallZap');
+      this.sound('FallZap', 'B999', 'A999!');
     }
     this.cumulativerr = 0;
   }
@@ -744,7 +753,7 @@ export class Game {
     if (enable) {
       H.couldshoot = -1;
       if (input.button || H.pendingshot) {
-        if (this.addShot(H.lane)) this.sound('PhazerIn');
+        if (this.addShot(H.lane)) this.sound('PhazerIn', 'A2');
         H.pendingshot = 0;
       }
     } else {
@@ -829,7 +838,7 @@ export class Game {
           H.timer = POSTMORTEMTIMER;
           H.dropdepth = DEPTH;
           this.nukePlayer();
-          this.sound('Blow');
+          this.sound('Blow', 'B100');
         }
         drawPlayerFlag = true;
         break;
@@ -854,7 +863,7 @@ export class Game {
     }
 
     if (H.oldlane !== H.lane) {
-      this.sound('Bonk');
+      this.sound('Bonk', 'A1');
       const i = delta > 0 ? 1 : -1, j = delta > 0 ? 1 : 0;
       while (H.oldlane !== H.lane) {
         if (H.segmstat[H.oldlane + j] || H.lanestat[H.oldlane]) {
@@ -900,7 +909,7 @@ export class Game {
         if (L.plSuperZaps > 0) {
           L.plSuperZaps--;
           H.superzapping = 1;                // every enemy that tests for a hit this step dies
-          this.sound('ZZSuperZap');
+          this.sound('ZZSuperZap', 'B998', 'A998!');
           this.colors[8] = [65535, 65535, 65535];
         } else if (L.plSuperZaps === 0) {
           L.plSuperZaps--;
@@ -1147,7 +1156,7 @@ export class Game {
       const sc = g.unitlen[depth];
       this.addCrack(x, yy, -dx >> 3, -dy >> 3, L.flColor, sc, FlipperLeft, f.rotation, f.direction, 20);
       this.addCrack(x + dx, yy + dy, dx >> 3, dy >> 3, L.flColor, sc, FlipperRight, f.rotation + ANGLES / 2, f.direction, 20);
-      this.sound('Swoosh');
+      this.sound('Swoosh', 'B10');
       L.flCount--;
       L.totalCount--;
       this.increaseScore(L.flPoints);
@@ -1244,7 +1253,7 @@ export class Game {
       this.drawTanker(x, y, g.x[t.lane + 1][depth] - x, g.y[t.lane + 1][depth] - y, t.tanktype);
       const zap = this.shotHitTest(t.lane, depth);
       if (zap) {
-        this.sound('Zroom');
+        this.sound('Zroom', 'B11');
         this.increaseScore(type.points);
         if (zap !== -2) split = true;
         else {
@@ -1360,7 +1369,7 @@ export class Game {
     const g = this.grid, sp = this.spikers[lane], ball = Game.fixedInt(sp.ballF);
     if (sp.direction && ball < DEPTH) {
       this.vaExplosion(g.xc[lane][ball], g.yc[lane][ball], ball > DEPTH / 2 ? 1 : 2, 0);
-      this.sound('Dziung');
+      this.sound('Dziung', 'B0');
       this.increaseScore(this.level.spPoints);
       sp.direction = 0;
     }
@@ -1369,7 +1378,7 @@ export class Game {
   blowPlasma(lane) {
     const g = this.grid, sp = this.spikers[lane], level = Game.fixedInt(sp.plasmaF);
     this.vaExplosion(g.xc[lane][level] + 1, g.yc[lane][level] + 1, 1, this.level.spColor[2]);
-    this.sound('Dziung');
+    this.sound('Dziung', 'B0');
     this.increaseScore(this.level.spPlPoints);
     sp.plasmaF = Game.setFixedInt(sp.plasmaF, DEPTH + 1);
   }
@@ -1427,7 +1436,7 @@ export class Game {
         const p = Game.fixedInt(sp.plasmaF);
         this.drawPlasma(i, p);
         if (p < 0) {
-          this.sound('Whiz');
+          this.sound('Whiz', 'B0');
           sp.plasmaF = Game.setFixedInt(sp.plasmaF, DEPTH + 1);
           H.lanestat[i] |= PlasMask;
         } else if (p < PLASMARANGE) H.lanestat[i] |= PlasMask;
@@ -1637,7 +1646,7 @@ export class Game {
           this.increaseScore(points);
           if (this.options.showFuseScores && zap !== -2) this.addFLScore(x, y, points);
           this.blowFuseBall(x, y, g.unitlen[l], b.rotation);
-          this.sound('Blow');
+          this.sound('Blow', 'B11');
         }
       }
     }
@@ -1818,7 +1827,7 @@ export class Game {
       this.addCrack(x, yy, -dx >> 2, -dy >> 2, L.puColor, g.unitlen[depth], PulsarCrack, p.rotation, -2 * p.direction, 10);
       L.puCount--;
       L.totalCount--;
-      this.sound('Splitter');
+      this.sound('Splitter', 'B13');
       this.increaseScore(L.puPoints);
       p.state = INACTIVE;
       this.activePulsars--;
@@ -1828,7 +1837,7 @@ export class Game {
   updatePulsars() {
     const g = this.grid, L = this.level;
     let power = this.frameCounter & 31;
-    if (this.activePulsars && power === 30) this.sound('Phazer2');
+    if (this.activePulsars && power === 30) this.sound('Phazer2', 'B9');
     if (power > 15) power = 31 - power;
     this.pulsarPower = power;                    // 0..15..0 over 32 steps: how flat Pulsars are drawn
     for (const p of this.pulsars) {

@@ -3,7 +3,9 @@
 // The defaults are the shipped resources: SCOR 128 / 129 (tables), SVGM 128 / 129 (saved games).
 
 export const RECORDS_VERSION = 1;
-export const SETTINGS_VERSION = 2;
+export const SETTINGS_VERSION = 3;
+export const AUDIO_MIXING = ['classic', 'layered'];
+export const SOUND_SET_NAMES = ['original', 'authored'];
 export const MOUSE_MODE_NAMES = ['right-clockwise', 'left-clockwise', 'up-clockwise', 'down-clockwise', 'directional'];
 
 const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
@@ -17,7 +19,11 @@ export function defaultRecords(data) {
 }
 
 export function defaultSettings() {
-  return { version: SETTINGS_VERSION, mouseMode: 'right-clockwise', sensitivity: 4, reverseKeys: false, restart: 0, showFuseScores: true };
+  return {
+    version: SETTINGS_VERSION, mouseMode: 'right-clockwise', sensitivity: 4, reverseKeys: false, restart: 0, showFuseScores: true,
+    // Sound (M3B). Sound on and loud sounds on, as DFLT 128 of the shipped game (soundOff 0, noLoudSounds 0).
+    masterVolume: 70, sfxVolume: 100, muted: false, loudSounds: true, audioMixing: 'classic', soundSet: 'original',
+  };
 }
 
 // A table must have 51 entries of a whole score (0 to 2^31-1) and a name of up to six characters.
@@ -49,13 +55,19 @@ export function checkRecords(raw, data) {
   return { records: out, problems };
 }
 
-// Settings version 1 (M2A input options) had only the three control choices.
+// Settings version 1 (M2A input options) had only the three control choices; version 2 (M3A) added
+// the mode and Show Fuseball Scores; version 3 (M3B) adds sound. Older versions take the new defaults.
+function audioDefaults(def) {
+  return { masterVolume: def.masterVolume, sfxVolume: def.sfxVolume, muted: def.muted, loudSounds: def.loudSounds, audioMixing: def.audioMixing, soundSet: def.soundSet };
+}
+
 export function checkSettings(raw) {
   const def = defaultSettings(), problems = [];
   if (!raw || typeof raw !== 'object') return { settings: def, problems, migrated: false };
   let migrated = false;
   const src = { ...raw };
   if (raw.version === undefined || raw.version === 1) { migrated = true; src.restart = 0; src.showFuseScores = true; }
+  if (raw.version === undefined || raw.version === 1 || raw.version === 2) { migrated = true; Object.assign(src, audioDefaults(def)); }
   else if (raw.version !== SETTINGS_VERSION) { problems.push('settings: unknown version'); return { settings: def, problems, migrated: false }; }
   const out = { ...def };
   if (MOUSE_MODE_NAMES.includes(src.mouseMode)) out.mouseMode = src.mouseMode; else if (src.mouseMode !== undefined) problems.push('settings.mouseMode');
@@ -63,5 +75,9 @@ export function checkSettings(raw) {
   if (typeof src.reverseKeys === 'boolean') out.reverseKeys = src.reverseKeys;
   if (src.restart === 0 || src.restart === 1) out.restart = src.restart; else problems.push('settings.restart');
   if (typeof src.showFuseScores === 'boolean') out.showFuseScores = src.showFuseScores; else problems.push('settings.showFuseScores');
+  for (const k of ['masterVolume', 'sfxVolume']) if (isInt(src[k], 0, 100)) out[k] = src[k]; else problems.push('settings.' + k);
+  for (const k of ['muted', 'loudSounds']) if (typeof src[k] === 'boolean') out[k] = src[k]; else problems.push('settings.' + k);
+  if (AUDIO_MIXING.includes(src.audioMixing)) out.audioMixing = src.audioMixing; else problems.push('settings.audioMixing');
+  if (SOUND_SET_NAMES.includes(src.soundSet)) out.soundSet = src.soundSet; else if (src.soundSet !== undefined) problems.push('settings.soundSet');
   return { settings: out, problems, migrated };
 }

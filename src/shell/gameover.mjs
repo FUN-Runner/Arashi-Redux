@@ -8,6 +8,7 @@ import { VARandomGenerator } from '../core/rng.mjs';
 import { FONT_SCALE, BG2, DisplayList, Fractals, Explosions, textBlock, byteColor } from './vector.mjs';
 import { LogoSweep, VERTICAL } from './logo.mjs';
 import { titlePalette } from './title.mjs';
+import { parseCall } from '../audio/sounds.mjs';
 
 export const TABLE_SIZE = 51;
 const OWN = 2 * 9, RANK_COLOUR = 4 * 9, GAMEOVERDELAY = 60, MAXROTLETTER = 20, SUBROTATION = 5;
@@ -40,6 +41,7 @@ export class GameOver {
     this.numbers = [];
     this.stage = 'blank';                        // the VAStep before the screen is cleared
     this.events = [];
+    this.sounds = [];
     this.entered = false;
     this.ticks = 3;
   }
@@ -56,8 +58,12 @@ export class GameOver {
 
   // input: { any, mx, click, key, enter, backspace }. Returns 'done' when the sequence is over;
   // this.table then holds the table to keep (unchanged when the score did not make it).
+  // Sound Kit calls, as in the game (Game.sound).
+  sound(id, ...calls) { this.events.push(id); for (const c of calls) this.sounds.push(parseCall(id, c)); }
+
   step(input = {}) {
     this.events = [];
+    this.sounds = [];
     this.dlist.clear();
     this.ticks = 3;
     let out = null;
@@ -123,7 +129,7 @@ export class GameOver {
     if (this.sy < f.bottom / 4) this.doneloop++;
     let done = this.doneloop > 0;
     if (this.sy < f.bottom / 4 + rowH && this.rank < 4) done = true;
-    this.events.push('Bonk');
+    this.sound('Bonk', 'A1');
     this.del = Math.max(0, this.del - 1);
     if (input.any) this.del = 0;
     this.ticks = this.del + 2;
@@ -169,16 +175,16 @@ export class GameOver {
   initialsStep(input) {
     let done = false;
     if (input.click) {
-      this.events.push('Springy');
+      this.sound('Springy', 'A1');
       this.name[this.index] = this.currentchar;
       this.typed[this.index] = this.currentchar;
       if (++this.index === 5) done = true;
     }
     if (input.enter) done = true;
     else if (input.backspace) {
-      if (this.index > 0) { this.events.push('Whiz'); this.index--; this.name[this.index] = ' '; this.typed[this.index] = '.'; }
+      if (this.index > 0) { this.sound('Whiz', 'B1'); this.index--; this.name[this.index] = ' '; this.typed[this.index] = '.'; }
     } else if (input.key) {
-      this.events.push('Bonk');
+      this.sound('Bonk', 'A1');
       const ch = input.key.toUpperCase();
       this.name[this.index] = ch;
       this.typed[this.index] = ch;
