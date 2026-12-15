@@ -190,6 +190,9 @@ export class Game {
     this.beginLevel();
   }
 
+  // Every game step is one VAStep: 3 ticks (VA.FrameSpeed).
+  stepTicks() { return STEP_TICKS; }
+
   // GameLoop: Q, Escape or Return ends the game at once, without the fly-out.
   quit() {
     if (this.phase === 'over') return;

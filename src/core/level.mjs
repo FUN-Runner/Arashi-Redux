@@ -44,3 +44,15 @@ export function loadLevel(script, number) {
   level.totalCount = level.flCount + level.fuCount + level.puCount + level.tk.reduce((n, t) => n + t.count, 0);
   return level;
 }
+
+// STLoadForSelect: just enough of a level for the level select (field, colour, start bonus), and
+// whether it may be chosen: 1 yes, 0 no, -1 no more levels. The flag differs for Arcade and Practice.
+export function loadForSelect(script, number, restart) {
+  script.loadLevel(number);
+  script.write('DEPTH', 120);
+  const ev = (name) => toInt(script.evaluate(name));
+  return {
+    lvNumber: number, lvField: ev('iLevelField'), lvColor: ev('iLevelColor'), lvStBonus: ev('iLevelStartBonus'),
+    lvNext: ev('iLevelNext'), flag: ev(restart ? 'iAllowPracticeRestart' : 'iAllowArcadeRestart'),
+  };
+}

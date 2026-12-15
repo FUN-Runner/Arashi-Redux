@@ -1,57 +1,84 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Browser shell: page wiring, fixed-step loop, pause rules, mouse capture. Game rules live in src/core.
-import { Game, STEP_MS, DEFAULT_OPTIONS } from '../core/game.mjs';
+// Browser shell: page wiring, the screen sequence, the fixed-step loop, pause rules, mouse capture
+// and storage. Game rules live in src/core, the screens around the game in src/shell.
+//
+// The sequence follows the original (Flashmain.c main, PlayGame, DoCompleteGame): the options
+// panel (the original's start-up dialog), then the title loop; any key or click goes to the level
+// select; a game; game over with the score tables; back to the title loop.
+import { Game, DEFAULT_OPTIONS } from '../core/game.mjs';
+import { TitleSequence } from '../shell/title.mjs';
+import { LevelSelect } from '../shell/levelselect.mjs';
+import { GameOver } from '../shell/gameover.mjs';
 import { render } from '../render/canvas.mjs';
-import { InputState, StepClock, packInput, MOUSE_MODES } from './input.mjs';
+import { InputState, packInput, MOUSE_MODES } from './input.mjs';
+import { Storage, MemoryStore } from './storage.mjs';
 
 const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Space', 'KeyE'];
+const TICK_MS = 1000 / 60.15;                    // one Macintosh tick
+const MAX_STEPS_PER_FRAME = 8;                   // a longer stall is dropped, not replayed
 
 export function startApp(data, win = window) {
   const doc = win.document, $ = (id) => doc.getElementById(id);
   const canvas = $('screen'), ctx = canvas.getContext('2d');
   const overlay = $('overlay'), heading = $('panel-heading'), text = $('panel-text'), primary = $('primary');
   const note = $('note'), modeSelect = $('mouse-mode'), sensSelect = $('sensitivity'), reverseKeys = $('reverse-keys');
-  const SETTINGS_KEY = 'arashi-redux.controls.v1';
+  const gameModeSelect = $('game-mode'), fuseScores = $('fuse-scores'), saveButton = $('save-game'), endButton = $('end-game');
+  const shellOptions = $('shell-options'), status = $('status');
   const params = new URLSearchParams(win.location.search);
-  const input = new InputState(), clock = new StepClock(STEP_MS);
+  // Review starts (?level=N, ?seed=N) skip the title and level select and never touch the tables.
+  const review = params.has('level') || params.has('seed') ? { level: Math.max(1, Math.trunc(Number(params.get('level')) || 1)), seed: params.has('seed') ? Number(params.get('seed')) : null } : null;
+
+  let store;
+  try { store = win.localStorage; store.getItem('arashi-redux.probe'); } catch { store = new MemoryStore(); }
+  const storage = new Storage(store, data);
+  const settings = storage.loadSettings();
+  const records = storage.loadRecords();
+  const input = new InputState();
   const options = { ...DEFAULT_OPTIONS };
-  let game = null, mode = 'title', dragging = false, captureFailed = false, replay = null;
+  const selectMemory = { thelevel: 0 };            // STLevelSelect.c keeps it in a static variable
+  let highestLastLevel = 9;                         // GameLoop.c: kept while the program runs
+  let screen = null, mode = 'panel', paused = false, dragging = false, captureFailed = false;
+  let replay = null, acc = 0, last = null, pending = { start: false, quit: false, click: false, keys: [], scroll: 0 };
+  const modeName = () => (settings.restart ? 'practice' : 'arcade');
+  const freshSeed = () => (Math.floor(win.performance.now() * 1000 + Date.now()) % 2147483646) + 1;
 
-  // Control choices are remembered in this browser; nothing else is stored.
-  function loadSettings() {
-    try {
-      const saved = JSON.parse(win.localStorage.getItem(SETTINGS_KEY) || 'null');
-      if (!saved) return;
-      if (MOUSE_MODES[saved.mouseMode]) modeSelect.value = saved.mouseMode;
-      if ([2, 3, 4, 7].includes(saved.sensitivity)) sensSelect.value = String(saved.sensitivity);
-      reverseKeys.checked = saved.reverseKeys === true;
-    } catch { /* storage unavailable or unreadable: keep the defaults */ }
+  // ---- settings -------------------------------------------------------------------------------
+  function settingsToForm() {
+    modeSelect.value = settings.mouseMode;
+    sensSelect.value = String(settings.sensitivity);
+    reverseKeys.checked = settings.reverseKeys;
+    gameModeSelect.value = String(settings.restart);
+    fuseScores.checked = settings.showFuseScores;
   }
-  function saveSettings() {
-    try {
-      win.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ mouseMode: modeSelect.value, sensitivity: Number(sensSelect.value), reverseKeys: reverseKeys.checked }));
-    } catch { /* storage unavailable */ }
-  }
-
   function readOptions() {
-    Object.assign(options, MOUSE_MODES[modeSelect.value] || MOUSE_MODES['right-clockwise']);
-    options.sensitivity = Number(sensSelect.value);
-    input.reverseKeys = reverseKeys.checked;
-    if (game) {
-      Object.assign(game.options, options);
-      replay.optionChanges.push({ step: replay.steps.length, options: { ...options } });
+    settings.mouseMode = modeSelect.value;
+    settings.sensitivity = Number(sensSelect.value);
+    settings.reverseKeys = reverseKeys.checked;
+    if (!inGame()) {
+      settings.restart = Number(gameModeSelect.value) ? 1 : 0;
+      settings.showFuseScores = fuseScores.checked;
     }
+    Object.assign(options, MOUSE_MODES[settings.mouseMode] || MOUSE_MODES['right-clockwise']);
+    options.sensitivity = settings.sensitivity;
+    options.showFuseScores = settings.showFuseScores;
+    input.reverseKeys = settings.reverseKeys;
+    if (screen instanceof Game) {
+      Object.assign(screen.options, { absMove: options.absMove, rotationType: options.rotationType, sensitivity: options.sensitivity });
+      if (replay) replay.optionChanges.push({ step: replay.steps.length, options: { ...screen.options } });
+    }
+    storage.saveSettings(settings);
   }
+  const inGame = () => screen instanceof Game || screen instanceof GameOver;
 
+  // ---- drawing --------------------------------------------------------------------------------
   function resize() {
     const dpr = win.devicePixelRatio || 1, r = canvas.getBoundingClientRect();
     const w = Math.max(320, Math.round(r.width * dpr)), h = Math.max(240, Math.round(r.height * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     draw();
   }
-
   function draw() {
-    if (game) render(ctx, game);
+    if (screen) render(ctx, screen);
     else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
   }
 
@@ -59,13 +86,25 @@ export function startApp(data, win = window) {
     heading.textContent = title;
     text.textContent = body;
     primary.textContent = button;
+    const gamePause = paused && screen instanceof Game;
+    saveButton.hidden = !gamePause;
+    saveButton.disabled = !(gamePause && screen.phase === 'play' && !review);   // GamePause.c: only during play
+    endButton.hidden = !gamePause;
+    shellOptions.disabled = inGame();
+    status.textContent = '';
     overlay.hidden = false;
     primary.focus();
   }
 
-  function describeLevel() {
-    if (!game) { note.textContent = ''; return; }
-    note.textContent = `Level ${game.level.lvNumber}` + (game.level.doomsday === 1 ? ' — doomsday level: random field, restarts on a lost ship.' : ' — original enemy roster.');
+  function describe() {
+    const prefix = review ? `Review start (level ${review.level}${review.seed !== null ? ', seed ' + review.seed : ''}): not recorded. ` : '';
+    const m = settings.restart ? 'Practice' : 'Arcade';
+    if (screen instanceof Game) {
+      note.textContent = prefix + `${m} · level ${screen.level.lvNumber}` + (screen.level.doomsday === 1 ? ' · doomsday level' : '');
+    } else if (screen instanceof LevelSelect) note.textContent = `${m} · choose a starting level: move the mouse, wheel or arrow keys; click or any key starts; Q or Return goes back`;
+    else if (screen instanceof TitleSequence) note.textContent = `${m} · click or press a key to choose a starting level`;
+    else if (screen instanceof GameOver) note.textContent = `${m} · game over`;
+    else note.textContent = prefix;
   }
 
   function capture() {
@@ -76,117 +115,217 @@ export function startApp(data, win = window) {
     } catch { captureFailed = true; }
   }
 
-  function newGame() {
-    const seed = params.has('seed') ? Number(params.get('seed')) : (Date.now() % 2147483646) + 1;
-    const startLevel = Math.max(1, Math.trunc(Number(params.get('level')) || 1));
-    game = new Game(data, { seed, startLevel, options });
-    replay = { seed, startLevel, options: { ...options }, optionChanges: [], steps: [] };
-    run();
+  // ---- screens --------------------------------------------------------------------------------
+  function toTitle(afterGameTable) {
+    screen = new TitleSequence(data, { rngSeed: freshSeed(), restart: settings.restart, scoreTable: records.scores[modeName()] });
+    if (afterGameTable) screen.afterGame(afterGameTable);
+    describe();
+  }
+  function toSelect() {
+    screen = new LevelSelect(data, { restart: settings.restart, highestLastLevel, saved: records.saved[modeName()], memory: selectMemory });
+    describe();
+  }
+  function toGame(level, saved) {
+    const seed = review && review.seed !== null ? review.seed : freshSeed();
+    screen = new Game(data, { seed, startLevel: level, options: { ...options }, restart: settings.restart, scoreTable: records.scores[modeName()], savedGame: saved ? records.saved[modeName()] : null });
+    replay = { seed, startLevel: level, saved: saved ? { ...records.saved[modeName()] } : null, restart: settings.restart, options: { ...screen.options }, optionChanges: [], steps: [] };
+    describe();
+  }
+  function toGameOver(game) {
+    if (game.highestLastLevel !== null) highestLastLevel = game.highestLastLevel;
+    screen = new GameOver(data, { score: game.hero.score, restart: settings.restart, table: records.scores[modeName()], rngSeed: freshSeed() });
+    describe();
+  }
+  function gameOverDone(go) {
+    if (go.rank < 51) {
+      records.scores[modeName()] = go.table;
+      if (!storage.saveRecords(records)) status.textContent = 'Scores could not be stored in this browser.';
+    }
+    toTitle(go.table);
   }
 
-  function run() {
-    input.clear();
-    clock.reset();
-    dragging = false;
-    mode = 'running';
+  function begin() {
     overlay.hidden = true;
+    paused = false;
+    input.clear();
+    acc = 0; last = null;
     canvas.focus();
     capture();
-    describeLevel();
+    if (!screen) {
+      mode = 'run';
+      if (review) toGame(review.level, false); else toTitle();
+    }
+    describe();
   }
 
   function pause(reason) {
-    if (mode !== 'running') return;
-    mode = 'paused';
+    if (paused || overlay.hidden === false) return;
+    paused = true;
     input.clear();
-    clock.reset();
+    acc = 0; last = null;
     dragging = false;
     if (doc.pointerLockElement === canvas) doc.exitPointerLock();
     showPanel('Paused', reason + ' Nothing happens while paused; select Resume to continue.', 'Resume');
     draw();
   }
 
-  function frame(now) {
-    if (mode === 'running') {
-      const steps = clock.advance(now);
-      for (let i = 0; i < steps && game.phase !== 'over'; i++) {
-        const record = input.take(), level = game.level.lvNumber;
-        replay.steps.push(packInput(record));
-        game.step(record);
-        if (game.level.lvNumber !== level) describeLevel();
-      }
-      if (steps) draw();
-      if (game.phase === 'over') {
-        mode = 'over';
+  // One step of whichever screen is up. Inputs that only mean "a press happened" are consumed here.
+  function stepScreen() {
+    const presses = pending;
+    pending = { start: false, quit: false, click: false, keys: [], scroll: 0 };
+    if (screen instanceof Game) {
+      const record = input.take(), level = screen.level.lvNumber;
+      replay.steps.push(packInput(record));
+      screen.step(record);
+      if (screen.level.lvNumber !== level) describe();
+      if (screen.phase === 'over') {
         if (doc.pointerLockElement === canvas) doc.exitPointerLock();
-        showPanel('Game over', `Score ${game.hero.score}, reached level ${game.level.lvNumber}.`, 'Play again');
+        if (review) {
+          paused = false;
+          showPanel('Review game over', `Score ${screen.hero.score}, level ${screen.level.lvNumber}. Review starts are not recorded.`, 'Play again');
+          screen = null;
+          return 'stop';
+        }
+        toGameOver(screen);
       }
+      return null;
+    }
+    const raw = input.take();
+    if (screen instanceof TitleSequence) {
+      const r = screen.step({ start: presses.start || presses.click, quit: presses.quit });
+      if (r === 'start') toSelect();
+      else if (r === 'quit') { screen = null; mode = 'panel'; showPanel('Arashi Redux', 'Options: the original start-up dialog.', 'Start'); return 'stop'; }
+      return null;
+    }
+    if (screen instanceof LevelSelect) {
+      const scroll = presses.scroll + Math.sign(raw.wheel);
+      const r = screen.step({ mx: raw.mx, scroll, choose: presses.click || presses.start, cancel: presses.quit });
+      if (r === 'cancel') toTitle();
+      else if (r && r.level) toGame(r.level, r.saved);
+      return null;
+    }
+    if (screen instanceof GameOver) {
+      const key = presses.keys.find((k) => k.length === 1);
+      const r = screen.step({
+        any: presses.click || presses.start || presses.keys.length > 0, mx: raw.mx + raw.wheel * 20 / 8, click: presses.click,
+        key, enter: presses.keys.includes('Enter'), backspace: presses.keys.includes('Backspace'),
+      });
+      if (r === 'done') gameOverDone(screen);
+    }
+    return null;
+  }
+
+  function frame(now) {
+    if (screen && !paused && overlay.hidden) {
+      if (last === null) last = now;
+      acc += now - last;
+      last = now;
+      let steps = 0;
+      while (screen && acc >= screen.stepTicks() * TICK_MS && steps < MAX_STEPS_PER_FRAME) {
+        acc -= screen.stepTicks() * TICK_MS;
+        steps++;
+        if (stepScreen() === 'stop') break;
+      }
+      if (steps >= MAX_STEPS_PER_FRAME) acc = 0;
+      if (steps) draw();
     }
     win.requestAnimationFrame(frame);
   }
 
+  // ---- controls -------------------------------------------------------------------------------
   primary.addEventListener('click', () => {
-    if (mode === 'paused') run(); else newGame();
+    if (paused) { paused = false; overlay.hidden = true; input.clear(); acc = 0; last = null; canvas.focus(); capture(); describe(); return; }
+    screen = null;
+    begin();
   });
-  for (const control of [modeSelect, sensSelect, reverseKeys]) control.addEventListener('change', () => { readOptions(); saveSettings(); });
+  saveButton.addEventListener('click', () => {
+    if (!(screen instanceof Game) || screen.phase !== 'play' || review) return;
+    records.saved[modeName()] = screen.saveRecord();
+    status.textContent = storage.saveRecords(records) ? `Game saved (${settings.restart ? 'Practice' : 'Arcade'}): level ${screen.level.lvNumber}, score ${screen.hero.score}.` : 'The game could not be saved in this browser.';
+  });
+  endButton.addEventListener('click', () => {
+    if (!(screen instanceof Game)) return;
+    screen.quit();                                // GameLoop.c: Q, Escape or Return ends the game
+    paused = false;
+    overlay.hidden = true;
+    input.clear();
+    acc = 0; last = null;
+    stepScreen();
+    draw();
+  });
+  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores]) control.addEventListener('change', readOptions);
 
   canvas.addEventListener('mousedown', (e) => {
-    if (mode !== 'running') return;
+    if (paused || !screen) return;
     e.preventDefault();
     canvas.focus();
     if (e.button === 1) { pause('Middle button pressed.'); return; }
-    if (e.button === 0) {
-      if (doc.pointerLockElement !== canvas) { dragging = true; capture(); }
-    }
-    input.mouseDown(e.button);
+    if (e.button === 0 && doc.pointerLockElement !== canvas) { dragging = true; capture(); }
+    if (screen instanceof Game) input.mouseDown(e.button);
   });
   win.addEventListener('mouseup', (e) => {
     if (e.button === 0) dragging = false;
-    input.mouseUp(e.button);
+    if (screen instanceof Game) input.mouseUp(e.button);
+    else if (screen && !paused && overlay.hidden && e.button === 0) pending.click = true;   // mouseUp starts, chooses, picks
   });
   doc.addEventListener('mousemove', (e) => {
-    if (mode !== 'running') return;
+    if (paused || !screen) return;
     if (doc.pointerLockElement === canvas || dragging) input.mouseMove(e.movementX, e.movementY);
   });
   canvas.addEventListener('wheel', (e) => {
-    if (mode !== 'running') return;
+    if (paused || !screen) return;
     e.preventDefault();
-    const notches = e.deltaMode === 1 ? e.deltaY / 3 : e.deltaY / 100;
-    input.wheelNotches(notches);
+    input.wheelNotches(e.deltaMode === 1 ? e.deltaY / 3 : e.deltaY / 100);
   }, { passive: false });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('auxclick', (e) => e.preventDefault());
 
   win.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' || e.code === 'KeyP') {
-      if (mode === 'running') { e.preventDefault(); pause(e.code === 'KeyP' ? 'P pressed.' : 'Escape pressed.'); }
+      if (screen && !paused && overlay.hidden) { e.preventDefault(); pause(e.code === 'KeyP' ? 'P pressed.' : 'Escape pressed.'); }
       return;
     }
-    if (mode !== 'running') return;
-    if (GAME_KEYS.includes(e.code)) e.preventDefault();
-    if (!e.repeat) input.keyDown(e.code);
+    if (!screen || paused || !overlay.hidden) return;
+    if (screen instanceof Game) {
+      if (GAME_KEYS.includes(e.code)) e.preventDefault();
+      if (!e.repeat) input.keyDown(e.code);
+      return;
+    }
+    e.preventDefault();
+    if (screen instanceof GameOver) { pending.keys.push(e.key); return; }
+    if (e.code === 'KeyQ' || e.code === 'Enter' || e.code === 'NumpadEnter') { pending.quit = true; return; }
+    if (screen instanceof LevelSelect && ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) {   // one level per press (browser addition)
+      pending.scroll += (e.code === 'ArrowRight' || e.code === 'KeyD' ? 1 : -1) * (settings.reverseKeys ? -1 : 1);
+      return;
+    }
+    if (!e.repeat) pending.start = true;           // any other key
   });
   win.addEventListener('keyup', (e) => input.keyUp(e.code));
-  win.addEventListener('blur', () => pause('The window lost focus.'));
-  doc.addEventListener('visibilitychange', () => { if (doc.hidden) pause('The tab was hidden.'); });
+  win.addEventListener('blur', () => { if (screen) pause('The window lost focus.'); });
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden && screen) pause('The tab was hidden.'); });
   doc.addEventListener('pointerlockchange', () => {
-    if (doc.pointerLockElement !== canvas && mode === 'running' && !captureFailed && !dragging) pause('Mouse capture was released.');
+    if (doc.pointerLockElement !== canvas && screen && !paused && overlay.hidden && !captureFailed && !dragging) pause('Mouse capture was released.');
   });
   doc.addEventListener('pointerlockerror', () => { captureFailed = true; });
   win.addEventListener('resize', resize);
 
   // Handle for browser checks and for saving a replay from the console.
   win.__arashi = {
-    get game() { return game; },
-    get mode() { return mode; },
+    get screen() { return screen; },
+    get game() { return screen instanceof Game ? screen : null; },
+    get mode() { return !screen ? 'panel' : paused ? 'paused' : screen instanceof Game ? (screen.phase === 'over' ? 'over' : 'running') : screen.constructor.name; },
     get replay() { return replay; },
     get captureFailed() { return captureFailed; },
-    input, pause,
+    get highestLastLevel() { return highestLastLevel; },
+    records, settings, review, input, pause, storageProblems: storage.problems,
   };
 
-  loadSettings();
+  settingsToForm();
   readOptions();
   resize();
-  showPanel('Arashi Redux', 'Classic slice for review: original fields, ship, shots, Flippers, Tankers, Spikers, spikes, Fuseballs and Pulsars at the original 20 steps per second. Every level has its original enemy roster.', 'Start');
+  showPanel('Arashi Redux', review
+    ? `Review start: level ${review.level}${review.seed !== null ? ', seed ' + review.seed : ''}. Goes straight into the game; scores and progress are not recorded.`
+    : 'The original options dialog: choose controls and Arcade or Practice, then Start for the title loop. Click or press a key there to choose a starting level.', 'Start');
+  describe();
   win.requestAnimationFrame(frame);
 }

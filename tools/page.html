@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — Classic slice (M2B review build)</title>
+<title>Arashi Redux — Classic (M3A review build)</title>
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -22,6 +22,10 @@ dt{color:var(--ink)}dd{margin:0;color:var(--dim)}
 .row{display:flex;gap:1rem;flex-wrap:wrap;align-items:center;margin:.75rem 0}
 label{display:flex;gap:.4rem;align-items:center;font-size:.9rem;color:var(--dim)}
 button,select{font:inherit;color:var(--ink);background:#1a2130;border:1px solid #47516a;padding:.4rem .7rem}
+button:disabled{opacity:.5}
+fieldset{border:0;padding:0;margin:.75rem 0}
+fieldset:disabled{opacity:.6}
+#status{color:var(--accent);min-height:1.2em}
 #primary{background:var(--accent);color:#111;border-color:var(--accent);font-weight:600;padding:.5rem 1.4rem;letter-spacing:.06em}
 button:focus-visible,select:focus-visible{outline:2px solid #8bd5ff;outline-offset:2px}
 details{margin-top:.75rem;font-size:.85rem;color:var(--dim)}
@@ -38,13 +42,25 @@ a{color:#8bd5ff}
     <div id="panel" role="dialog" aria-labelledby="panel-heading">
       <h1 id="panel-heading">Arashi Redux</h1>
       <p id="panel-text"></p>
-      <div class="row"><button id="primary" type="button">Start</button></div>
+      <div class="row"><button id="primary" type="button">Start</button>
+        <button id="save-game" type="button" hidden>Save game</button>
+        <button id="end-game" type="button" hidden>End game</button></div>
+      <p id="status" role="status"></p>
       <dl>
         <dt>Move</dt><dd>Mouse (captured on Start; or hold the left button and drag), wheel, A / D or arrow keys (right = clockwise)</dd>
         <dt>Fire</dt><dd>Left button or Space (hold for repeat fire)</dd>
         <dt>Superzapper</dt><dd>Right button or E (once per level, then one weak zap)</dd>
         <dt>Pause</dt><dd>P, Escape or middle button. Also pauses when the window loses focus.</dd>
+        <dt>Title / level select</dt><dd>Click or any key: on. Q or Return: back. Level select also scrolls with the mouse, wheel or arrow keys.</dd>
+        <dt>High score</dt><dd>Type up to five letters, or turn the letter ring with the mouse or wheel and click; Return finishes.</dd>
       </dl>
+      <fieldset id="shell-options" class="row">
+        <label>Game <select id="game-mode">
+          <option value="0">Arcade (original default)</option>
+          <option value="1">Practice: start on any odd level, counters shown, own score table</option>
+        </select></label>
+        <label><input id="fuse-scores" type="checkbox" checked> Show Fuseball scores</label>
+      </fieldset>
       <div class="row">
         <label>Mouse <select id="mouse-mode">
           <option value="right-clockwise">Rotary: right turns clockwise (original default)</option>
@@ -62,7 +78,7 @@ a{color:#8bd5ff}
       <p class="hint">Rotary control works like an arcade spinner: "clockwise" is leftward along the bottom of the field, where the ship starts. If left and right feel swapped, pick "left turns clockwise" (and tick Reverse for the keys) or use Directional.</p>
       <details>
         <summary>Credits and licences</summary>
-        <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
+        <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script, the title and game-over logos, the title pages and messages, the default score tables, the demo recordings and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
         <p>The segment character tables are adapted from <a href="https://github.com/stephank/arashi-js/tree/cb8c908591e8c73cd23508d177c9803325b7d12b">ArashiJS</a>, © 2010 Stéphan Kochen, GNU GPL version 2.</p>
         <p>Arashi Redux itself is free software under the GNU General Public License, version 2 only, with no warranty. This file is built from readable source; the complete source, build script and tests are in the project repository (<a href="https://github.com/FUN-Runner/Arashi-Redux">FUN-Runner/Arashi-Redux</a>), and the script inside this page is that source, unminified.</p>
         <details><summary>Original Arashi licence (MIT)</summary><pre>__MIT_LICENSE__</pre></details>
@@ -71,7 +87,7 @@ a{color:#8bd5ff}
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span>M2B review build · not the finished game · no sound yet</span></footer>
+<footer><span id="note"></span><span>M3A review build · not the finished game · no sound yet</span></footer>
 <script>
 __SCRIPT__
 </script>
