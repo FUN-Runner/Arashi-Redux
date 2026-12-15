@@ -16,7 +16,7 @@ export const PROVENANCE = {
   status: 'SPCE, CLOT, GNRL and TEXT 2128 are byte-identical to the shipped Arashi 1.1.1 application; TEXT 2129 differs only in a comment (docs/M0_VALIDATION.md)',
 };
 
-function readResources(bytes) {
+export function readResources(bytes) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (v.getUint32(0) !== 0x00051607) throw Error('Not AppleDouble');
   let base = -1, length = 0;

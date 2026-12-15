@@ -2,7 +2,7 @@
 // it needs a Playwright install, which is not a project dependency.
 // Usage: NODE_PATH="$(npm root -g)" node tests/browser-smoke.mjs [chrome|chromium|firefox] [screenshot-dir]
 import { createRequire } from 'node:module';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 const require = createRequire(import.meta.url);
@@ -17,6 +17,8 @@ const page = await browser.newPage({ viewport: { width: 1100, height: 860 } });
 const problems = [];
 page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes('willReadFrequently')) problems.push(m.type() + ': ' + m.text()); });
 page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
+const requests = [];
+page.on('request', (r) => requests.push(r.url()));
 let checks = 0;
 const ok = (c, m) => { assert.ok(c, m); checks++; };
 const state = () => page.evaluate(() => {
@@ -134,7 +136,7 @@ await page.selectOption('#mouse-mode', 'directional'); await page.selectOption('
 ok(await page.evaluate(() => { const o = window.__arashi.game.options; return o.absMove === false && o.sensitivity === 7; }), 'mouse mode and sensitivity reach the game');
 await page.selectOption('#mouse-mode', 'left-clockwise'); await page.locator('#reverse-keys').check();
 ok(await page.evaluate(() => { const a = window.__arashi; return a.game.options.absMove === true && a.game.options.rotationType === 1 && a.input.reverseKeys === true; }), 'rotary direction and reversed keys reach the game');
-ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v2')).mouseMode === 'left-clockwise'), 'control choices are remembered');
+ok(await page.evaluate(() => JSON.parse(localStorage.getItem('arashi-redux.settings.v3')).mouseMode === 'left-clockwise'), 'control choices are remembered');
 await page.click('#primary');
 await waitFor((x) => x.mode === 'running' && x.phase === 'play' && x.heroState === 0, 'resume with reversed keys', 20000);
 const beforeReverse = (await state()).rawpos;
@@ -352,7 +354,68 @@ await page.waitForTimeout(300);
 ok(await page.evaluate(() => window.__arashi.game.staticScene().counters.length === 2), 'Practice counters shown');
 await shot('25-practice');
 
+// ---- Sound (M3B): unlock on a gesture, the original calls reach the engine, pause/resume, settings,
+// volume keys, sound check; no requests beyond the page itself. ----
+const audio = () => page.evaluate(() => { const a = window.__arashi.audio; return { state: a.state, ctx: a.ctx ? a.ctx.state : null, time: a.ctx ? a.ctx.currentTime : 0, played: a.played, trace: a.trace.map((t) => t.call + ' -> ' + t.result) }; });
+await page.goto(plain);
+let au = await audio();
+ok(au.state === 'locked' && au.ctx === null, 'no audio context before a gesture: ' + au.state);
+ok(/first click or key/.test(await page.textContent('#audio-state')), 'the page says sound starts with the first click');
+await page.click('#primary');
+await waitShell((x) => x.kind === 'TitleSequence', 'title');
+au = await audio();
+ok(au.state === 'running' || au.state === 'starting', 'Start click starts the audio context (' + au.state + ', context ' + au.ctx + ')');
+const t1 = au.time; await page.waitForTimeout(500); au = await audio();
+const audioClockRuns = au.time > t1;
+ok(true, 'audio context clock ' + (audioClockRuns ? 'advancing (' + (au.time - t1).toFixed(2) + ' s in 0.5 s)' : 'not advancing in this headless run'));
+for (let i = 0; i < 300 && !(await audio()).trace.some((l) => /Blast/.test(l)); i++) await page.waitForTimeout(50);
+au = await audio();
+ok(au.trace.slice(0, 2).join(' | ') === 'A999 Blast -> A | B999! Blast -> B', 'title lightning: Blast on both channels: ' + au.trace.slice(0, 2).join(' | '));
+ok(au.played >= 2, 'sources started: ' + au.played);
+await page.mouse.click(cb.x + cb.width / 2, cb.y + cb.height / 2);
+await waitShell((x) => x.kind === 'LevelSelect', 'level select');
+await page.keyboard.press('Space');
+await waitShell((x) => x.phase === 'play', 'game');
+au = await audio();
+const chosen = au.trace.filter((l) => /^[AB]0 PhazerIn/.test(l));
+ok(chosen.length === 2 && chosen[0].startsWith('A0') && chosen[1].startsWith('B0'), 'level chosen: PlayA and PlayB(PhazerIn, 0): ' + chosen.join(' | '));
+await page.keyboard.down('Space'); await page.waitForTimeout(400); await page.keyboard.up('Space');
+au = await audio();
+ok(au.trace.some((l) => l.startsWith('A2 PhazerIn')), 'shots call PlayA(PhazerIn, 2)');
+await page.keyboard.press('KeyP');
+await page.waitForTimeout(200);
+au = await audio();
+ok(au.state === 'suspended', 'pause suspends sound (' + au.state + ', context ' + au.ctx + ')');
+const pausedPlayed = au.played;
+await page.waitForTimeout(400);
+ok((await audio()).played === pausedPlayed, 'nothing plays while paused');
+await page.locator('#muted').check();
+await page.fill('#master-volume', '40');
+await page.dispatchEvent('#master-volume', 'input');
+ok(await page.evaluate(() => { const st = JSON.parse(localStorage.getItem('arashi-redux.settings.v3')); return st.version === 3 && st.muted === true && st.masterVolume === 40; }), 'sound settings stored (v3)');
+ok(/muted/i.test(await page.textContent('#audio-state')), 'the page shows muted');
+await shot('26-sound-settings');
+await page.locator('#muted').uncheck();
+await page.click('#primary');
+await waitShell((x) => x.kind === 'running', 'resume');
+au = await audio();
+ok(au.state === 'running' || au.state === 'starting', 'resume restarts sound (' + au.state + ')');
+await page.keyboard.press('Minus');
+ok(await page.evaluate(() => window.__arashi.settings.masterVolume) === 38, '- lowers the volume one of eight steps (40 -> 38)');
+await page.keyboard.press('Equal'); await page.keyboard.press('Equal');
+ok(await page.evaluate(() => window.__arashi.settings.masterVolume) === 63, '= raises it (38 -> 50 -> 63)');
+ok((await state()).mode === 'running', 'volume keys do not pause or start anything');
+if (shots) writeFileSync(`${shots}/${engine}-sound-trace.txt`, (await audio()).trace.join('\n') + '\n');
+await page.keyboard.press('KeyP');
+await page.selectOption('#sound-check', 'Springy');
+const before = (await audio()).played;
+await page.click('#sound-play');
+ok(await page.evaluate(() => !!window.__arashi.audio.sources.preview), 'sound check plays the chosen effect');
+ok((await audio()).played === before, 'the sound check is outside the game\'s channels');
+const foreign = requests.filter((u) => !u.startsWith('file://') || !u.split('?')[0].endsWith('/dist/index.html'));
+ok(foreign.length === 0, 'no requests beyond the page itself (' + requests.length + ' page loads; other: ' + foreign.join(', ') + ')');
+
 const version = browser.version();
 await browser.close();
-console.log(`${engine} ${version}: ${checks} checks passed; pointer capture ${capture ? 'granted' : 'not granted in this automation run (drag mode exercised)'}; console problems: ${problems.length ? problems.join(' | ') : 'none'}`);
+console.log(`${engine} ${version}: ${checks} checks passed; audio clock ${audioClockRuns ? 'running' : 'not running'}; pointer capture ${capture ? 'granted' : 'not granted in this automation run (drag mode exercised)'}; console problems: ${problems.length ? problems.join(' | ') : 'none'}`);
 if (problems.length) process.exit(1);

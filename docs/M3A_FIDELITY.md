@@ -51,7 +51,7 @@ The original application stores eight recorded games (MYGA 128–135: seed, fram
 
 ## Browser adaptations (not in the original)
 - **Keys.** The arrow keys and A/D move the level select one level per press, and so does the mouse wheel. Any other key starts, Q or Return goes back. Escape pauses: Escape is the approved pause key, where the original level select uses it to go back.
-- **Name entry.** Typing a letter enters it directly (upper-cased); Backspace deletes one; Enter finishes. The mouse ring works as in the original, and the wheel turns it as well.
+- **Name entry.** Typing, deleting with any control key and finishing with Return are original (`Highscores.c` GetInitials). The adaptations: typed letters are upper-cased (the original stores the character as typed), and the wheel also turns the ring. *(Corrected in M3B; this line first listed typing itself as an addition.)*
 - **Buttons.** Save game and End game appear on the pause panel. The original reached them from its pause dialog, which has more options.
 - **Title quit.** Quitting the title (Q) returns to the start panel. The original went back to its Options dialog.
 - **Background time.** The original's frame-rate waits are replaced by the variable-tick clock: title and game 3 ticks per step, level select 6, score scrolling `del + 2` ticks.
@@ -101,5 +101,5 @@ Screenshots: `docs/evidence/m3a/` — `title-1` to `title-5` (lightning, logo sw
 ## For owner assessment
 1. The title loop as a whole: pacing, the lightning flash, the logo sweep, the demo.
 2. The level select feel: mouse sliding and gliding, and the arrow/wheel additions.
-3. Name entry: the original letter ring, plus typing.
+3. Name entry: the original letter ring and typing.
 4. Whether Arcade progress should be stored between visits. The original keeps it only until the program quits; storing it would be a new rule.

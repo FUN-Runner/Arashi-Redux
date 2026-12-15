@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — Classic (M3A review build)</title>
+<title>Arashi Redux — Classic (M3B review build)</title>
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -25,6 +25,8 @@ button,select{font:inherit;color:var(--ink);background:#1a2130;border:1px solid 
 button:disabled{opacity:.5}
 fieldset{border:0;padding:0;margin:.75rem 0}
 fieldset:disabled{opacity:.6}
+input[type=range]{width:7rem;accent-color:var(--accent)}
+#audio-state{font-size:.8rem;color:var(--dim)}
 #status{color:var(--accent);min-height:1.2em}
 #primary{background:var(--accent);color:#111;border-color:var(--accent);font-weight:600;padding:.5rem 1.4rem;letter-spacing:.06em}
 button:focus-visible,select:focus-visible{outline:2px solid #8bd5ff;outline-offset:2px}
@@ -53,6 +55,7 @@ a{color:#8bd5ff}
         <dt>Pause</dt><dd>P, Escape or middle button. Also pauses when the window loses focus.</dd>
         <dt>Title / level select</dt><dd>Click or any key: on. Q or Return: back. Level select also scrolls with the mouse, wheel or arrow keys.</dd>
         <dt>High score</dt><dd>Type up to five letters, or turn the letter ring with the mouse or wheel and click; Return finishes.</dd>
+        <dt>Volume</dt><dd>- and + (as in the original), or the sound settings below.</dd>
       </dl>
       <fieldset id="shell-options" class="row">
         <label>Game <select id="game-mode">
@@ -75,10 +78,23 @@ a{color:#8bd5ff}
         </select></label>
         <label><input id="reverse-keys" type="checkbox"> Reverse keys and wheel</label>
       </div>
+      <fieldset id="sound-options" class="row">
+        <label>Master <input id="master-volume" type="range" min="0" max="100" step="1" value="70"></label>
+        <label>Effects <input id="sfx-volume" type="range" min="0" max="100" step="1" value="100"></label>
+        <label><input id="muted" type="checkbox"> Mute</label>
+        <label><input id="loud-sounds" type="checkbox" checked> Loud sounds (original default)</label>
+        <label>Mixing <select id="audio-mixing">
+          <option value="classic">Classic: two channels with the original priorities</option>
+          <option value="layered">Layered: every sound plays (not original)</option>
+        </select></label>
+        <label>Sound check <select id="sound-check"></select></label> <button id="sound-play" type="button">Play</button>
+        <span id="audio-state" role="status"></span>
+      </fieldset>
       <p class="hint">Rotary control works like an arcade spinner: "clockwise" is leftward along the bottom of the field, where the ship starts. If left and right feel swapped, pick "left turns clockwise" (and tick Reverse for the keys) or use Directional.</p>
       <details>
         <summary>Credits and licences</summary>
         <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script, the title and game-over logos, the title pages and messages, the default score tables, the demo recordings and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
+        <p>The sound effects are new, made by this page from written recipes for Arashi Redux. They follow the original's sound events, channels, priorities and lengths, but contain none of the original recordings, whose redistribution rights are not established.</p>
         <p>The segment character tables are adapted from <a href="https://github.com/stephank/arashi-js/tree/cb8c908591e8c73cd23508d177c9803325b7d12b">ArashiJS</a>, © 2010 Stéphan Kochen, GNU GPL version 2.</p>
         <p>Arashi Redux itself is free software under the GNU General Public License, version 2 only, with no warranty. This file is built from readable source; the complete source, build script and tests are in the project repository (<a href="https://github.com/FUN-Runner/Arashi-Redux">FUN-Runner/Arashi-Redux</a>), and the script inside this page is that source, unminified.</p>
         <details><summary>Original Arashi licence (MIT)</summary><pre>The MIT License (MIT)
@@ -444,9 +460,9 @@ Public License instead of this License.</pre></details>
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span>M3A review build · not the finished game · no sound yet</span></footer>
+<footer><span id="note"></span><span>M3B review build · not the finished game · new sound effects, not the original recordings</span></footer>
 <script>
-// Arashi Redux, Classic (M3A). Licensed under the GNU GPL version 2 only; see "Credits and licences".
+// Arashi Redux, Classic (M3B). Licensed under the GNU GPL version 2 only; see "Credits and licences".
 // Built by tools/build.mjs from the modules named below. Do not edit this file; edit src/ and rebuild.
 (function () {
 "use strict";
@@ -937,6 +953,75 @@ function loadForSelect(script, number, restart) {
   };
 }
 
+// ---- src/audio/sounds.mjs ----
+// SPDX-License-Identifier: GPL-2.0-only
+// The original sound inventory and the calls the game makes, as data. Pure; no audio here.
+// From the STORM Sound Kit (SoundKit.c, "Sound Kit" document) and the PlayA/PlayB calls of Arashi
+// 1.1.1, Copyright (c) 1990-1994 Juri Munkki and the Project STORM team (MIT).
+//
+// Sound numbers follow the alphabetical order of the original sound files (enum in STORM.h).
+// LENGTHS are the original sample counts (SKIT 1001, played at 11127.27 Hz). They are kept as timing
+// data only: how long a channel stays busy decides which later sounds the original drops. No sample
+// data of the original is used anywhere in this project.
+
+const SOUND_IDS = ['Blast', 'Blow', 'Bonk', 'Dziung', 'PhazerIn', 'PhazerOut', 'FallYell', 'FallZap', 'FlyThru',
+  'Phazer2', 'Splitter', 'Springy', 'Swish', 'Swoosh', 'Whiz', 'Zroom', 'ZZFreeLife', 'ZZSuperZap'];
+
+const ORIGINAL_RATE = 22254.5455 / 2;    // KHZ22 with every sample written twice (SoundKit.c)
+
+const LENGTHS = {
+  Blast: 34096, Blow: 7546, Bonk: 4356, Dziung: 11123, PhazerIn: 3008, PhazerOut: 3844, FallYell: 16700, FallZap: 6152,
+  FlyThru: 48640, Phazer2: 3177, Splitter: 7648, Springy: 7078, Swish: 12699, Swoosh: 8567, Whiz: 5496, Zroom: 12256,
+  ZZFreeLife: 5968, ZZSuperZap: 19067,
+};
+
+// Seconds a sound keeps its channel busy in the original: the kit plays whole blocks of 256 source
+// samples (512 bytes at 22 kHz), so the count is rounded up to a block.
+function originalSeconds(id) {
+  return Math.ceil(LENGTHS[id] / 256) * 256 / ORIGINAL_RATE;
+}
+
+// Every call that 1.1.1 can reach, in the form used by sound(): 'A999' = PlayA(sound, 999), '!' marks
+// a call made only when the "No Loud Sounds" option is off. "where" names the original function.
+const CALLS = [
+  { id: 'Blast', calls: ['A999', 'B999!'], where: 'Flashmain.c HitBlast (title lightning)' },
+  { id: 'PhazerOut', calls: ['B0'], where: 'RectZoom.c (zoom box arrives)' },
+  { id: 'PhazerIn', calls: ['A0', 'B0'], where: 'STLevelSelect.c DoLevelSelect (level chosen)' },
+  { id: 'PhazerIn', calls: ['A2'], where: 'STPlayer.c WannaShoot (shot fired)' },
+  { id: 'Bonk', calls: ['A1'], where: 'STPlayer.c UpdatePlayer (lane change)' },
+  { id: 'ZZSuperZap', calls: ['B998', 'A998!'], where: 'STPlayer.c UpdatePlayer (superzapper)' },
+  { id: 'ZZFreeLife', calls: ['B999', 'A999!'], where: 'STPlayer.c IncreaseScore (extra ship; the A call only when not flying)' },
+  { id: 'FallYell', calls: ['B999', 'A999!'], where: 'STPlayer.c PlayerCapture (Flipper)' },
+  { id: 'FallZap', calls: ['B999', 'B999!'], where: 'STPlayer.c PlayerCapture (Pulsar, Fuseball: both calls on B)' },
+  { id: 'PhazerOut', calls: ['B999', 'A999'], where: 'STPlayer.c PlayerCapture (plasma)' },
+  { id: 'FallZap', calls: ['B999', 'A999!'], where: 'STPlayer.c PlayerCapture (spike)' },
+  { id: 'Blow', calls: ['B100'], where: 'STPlayer.c UpdatePlayer (ship reaches the bottom)' },
+  { id: 'FlyThru', calls: ['A999', 'B999!'], where: 'STFlyThru.c STFlyThruLoop (level cleared)' },
+  { id: 'Swoosh', calls: ['B10'], where: 'STFlipper.c (Flipper destroyed)' },
+  { id: 'Zroom', calls: ['B11'], where: 'STTanker.c (Tanker splits)' },
+  { id: 'Dziung', calls: ['B0'], where: 'STSpikes.c KillSpiker, BlowPlasma' },
+  { id: 'Whiz', calls: ['B0'], where: 'STSpikes.c UpdateSpikes (plasma reaches the rim)' },
+  { id: 'Blow', calls: ['B11'], where: 'STFuseBalls.c (Fuseball destroyed)' },
+  { id: 'Splitter', calls: ['B13'], where: 'STPulsar.c (Pulsar destroyed)' },
+  { id: 'Phazer2', calls: ['B9'], where: 'STPulsar.c UpdatePulsars (pulse, every 32 steps)' },
+  { id: 'Bonk', calls: ['A1'], where: 'Highscores.c ScrollScores (each scroll step)' },
+  { id: 'Springy', calls: ['A1'], where: 'Highscores.c GetInitials (letter taken)' },
+  { id: 'Whiz', calls: ['B1'], where: 'Highscores.c GetInitials (letter deleted)' },
+  { id: 'Bonk', calls: ['A1'], where: 'Highscores.c GetInitials (letter typed)' },
+];
+
+// Not reachable in 1.1.1: Swish has no call; LogoEffects.c (Blow) and STDemoMode.c (Blast) are not
+// called; GameEvent.c plays PhazerOut + Bonk when Tab or an arrow key switches the mouse mode, which
+// this port does on the options page instead.
+const UNREACHED = ['Swish'];
+
+// 'B999!' -> { channel: 'B', id, priority: 999, loud: true }
+function parseCall(id, spec) {
+  const m = /^([AB])(\d+)(!?)$/.exec(spec);
+  if (!m) throw Error('Bad sound call ' + spec);
+  return { channel: m[1], id, priority: Number(m[2]), loud: m[3] === '!' };
+}
+
 // ---- src/core/game.mjs ----
 // SPDX-License-Identifier: GPL-2.0-only
 // Classic simulation: player, shots, Flippers, Tankers, Spikers with spikes and plasma,
@@ -950,6 +1035,7 @@ function loadForSelect(script, number, restart) {
 // One call of step() is one original animation step (VAStep): 3 system ticks, about 1/20 s.
 // The simulation never looks at the clock and draws nothing itself: each step fills a display
 // list that a renderer may show. Differences from the original are listed in docs/M1_FIDELITY.md.
+
 
 
 
@@ -1042,6 +1128,7 @@ class Game {
     this.va = { color: 0, x: 0, y: 0 };
     this.dl = { lines: [], spots: [], pixels: [] };
     this.events = [];
+    this.sounds = [];
     this.shotRotation = 0;
     this.cumulativerr = 0;
     this.explosions = [];
@@ -1168,7 +1255,13 @@ class Game {
     const f = this.grid.frame;
     if (this.va.color !== 7 && x >= f.left && x < f.right && y >= f.top && y < f.bottom) this.dl.pixels.push(x, y, this.va.color);
   }
-  sound(name) { this.events.push(name); }
+  // A sound: its name goes into events (what happened this step) and the original's PlayA/PlayB
+  // calls into sounds ('B999!' = PlayB at priority 999, only with loud sounds). Audio reads sounds;
+  // nothing in the game reads either back.
+  sound(id, ...calls) {
+    this.events.push(id);
+    for (const c of calls) this.sounds.push(parseCall(id, c));
+  }
 
   // ---- colours (VAColor.c, VAStarfield.c OpenStars, STFlyThru.c MapFlyColors) ------------------
   clot(id) { return this.data.palettes[id].slice(0, 10).map((c) => c.slice()); }
@@ -1368,6 +1461,7 @@ class Game {
     if (this.playback) input = emptyInput();     // the original ignores the controls during a demo
     this.dl = { lines: [], spots: [], pixels: [] };
     this.events = [];
+    this.sounds = [];
     const H = this.hero, L = this.level;
     switch (this.phase) {
       case 'intro':
@@ -1495,7 +1589,7 @@ class Game {
   }
 
   startFlyThru() {
-    this.sound('FlyThru');
+    this.sound('FlyThru', 'A999', 'B999!');
     this.phase = 'fly';
   }
 
@@ -1574,7 +1668,7 @@ class Game {
     if (H.score > H.freeLives) {
       if (H.lives < MAXLIVES || (H.lives <= MAXLIVES && H.state === HeroFlying)) {
         if (H.flags & 0x0010) {
-          this.sound('ZZFreeLife');
+          this.sound('ZZFreeLife', 'B999', ...(H.state !== HeroFlying ? ['A999!'] : []));
           H.flags |= 0x0001;                 // start the colour flash
         }
         this.addLife();
@@ -1640,28 +1734,28 @@ class Game {
     const H = this.hero;
     if (status & FlipMask) {
       H.state = HeroDropping;
-      this.sound('FallYell');
+      this.sound('FallYell', 'B999', 'A999!');
     } else if (status & PulsMask) {
       H.state = HeroPostMortem;
       H.timer = POSTMORTEMTIMER;
       this.crackPlayer();
       this.nukePlayer();
-      this.sound('FallZap');
+      this.sound('FallZap', 'B999', 'B999!');
     } else if (status & FuseMask) {
       H.state = HeroDisintegrating;
       H.timer = NEXTBLOWTIMER;
       this.nukePlayer();
-      this.sound('FallZap');
+      this.sound('FallZap', 'B999', 'B999!');
     } else if (status & PlasMask) {
       H.state = HeroDisintegrating;
       H.timer = NEXTBLOWTIMER;
       this.nukePlayer();
-      this.sound('PhazerOut');
+      this.sound('PhazerOut', 'B999', 'A999');
     } else if (status & SpikeMask) {
       H.state = HeroPostMortem;
       H.timer = POSTMORTEMTIMER;
       this.crackPlayer();
-      this.sound('FallZap');
+      this.sound('FallZap', 'B999', 'A999!');
     }
     this.cumulativerr = 0;
   }
@@ -1684,7 +1778,7 @@ class Game {
     if (enable) {
       H.couldshoot = -1;
       if (input.button || H.pendingshot) {
-        if (this.addShot(H.lane)) this.sound('PhazerIn');
+        if (this.addShot(H.lane)) this.sound('PhazerIn', 'A2');
         H.pendingshot = 0;
       }
     } else {
@@ -1769,7 +1863,7 @@ class Game {
           H.timer = POSTMORTEMTIMER;
           H.dropdepth = DEPTH;
           this.nukePlayer();
-          this.sound('Blow');
+          this.sound('Blow', 'B100');
         }
         drawPlayerFlag = true;
         break;
@@ -1794,7 +1888,7 @@ class Game {
     }
 
     if (H.oldlane !== H.lane) {
-      this.sound('Bonk');
+      this.sound('Bonk', 'A1');
       const i = delta > 0 ? 1 : -1, j = delta > 0 ? 1 : 0;
       while (H.oldlane !== H.lane) {
         if (H.segmstat[H.oldlane + j] || H.lanestat[H.oldlane]) {
@@ -1840,7 +1934,7 @@ class Game {
         if (L.plSuperZaps > 0) {
           L.plSuperZaps--;
           H.superzapping = 1;                // every enemy that tests for a hit this step dies
-          this.sound('ZZSuperZap');
+          this.sound('ZZSuperZap', 'B998', 'A998!');
           this.colors[8] = [65535, 65535, 65535];
         } else if (L.plSuperZaps === 0) {
           L.plSuperZaps--;
@@ -2087,7 +2181,7 @@ class Game {
       const sc = g.unitlen[depth];
       this.addCrack(x, yy, -dx >> 3, -dy >> 3, L.flColor, sc, FlipperLeft, f.rotation, f.direction, 20);
       this.addCrack(x + dx, yy + dy, dx >> 3, dy >> 3, L.flColor, sc, FlipperRight, f.rotation + ANGLES / 2, f.direction, 20);
-      this.sound('Swoosh');
+      this.sound('Swoosh', 'B10');
       L.flCount--;
       L.totalCount--;
       this.increaseScore(L.flPoints);
@@ -2184,7 +2278,7 @@ class Game {
       this.drawTanker(x, y, g.x[t.lane + 1][depth] - x, g.y[t.lane + 1][depth] - y, t.tanktype);
       const zap = this.shotHitTest(t.lane, depth);
       if (zap) {
-        this.sound('Zroom');
+        this.sound('Zroom', 'B11');
         this.increaseScore(type.points);
         if (zap !== -2) split = true;
         else {
@@ -2300,7 +2394,7 @@ class Game {
     const g = this.grid, sp = this.spikers[lane], ball = Game.fixedInt(sp.ballF);
     if (sp.direction && ball < DEPTH) {
       this.vaExplosion(g.xc[lane][ball], g.yc[lane][ball], ball > DEPTH / 2 ? 1 : 2, 0);
-      this.sound('Dziung');
+      this.sound('Dziung', 'B0');
       this.increaseScore(this.level.spPoints);
       sp.direction = 0;
     }
@@ -2309,7 +2403,7 @@ class Game {
   blowPlasma(lane) {
     const g = this.grid, sp = this.spikers[lane], level = Game.fixedInt(sp.plasmaF);
     this.vaExplosion(g.xc[lane][level] + 1, g.yc[lane][level] + 1, 1, this.level.spColor[2]);
-    this.sound('Dziung');
+    this.sound('Dziung', 'B0');
     this.increaseScore(this.level.spPlPoints);
     sp.plasmaF = Game.setFixedInt(sp.plasmaF, DEPTH + 1);
   }
@@ -2367,7 +2461,7 @@ class Game {
         const p = Game.fixedInt(sp.plasmaF);
         this.drawPlasma(i, p);
         if (p < 0) {
-          this.sound('Whiz');
+          this.sound('Whiz', 'B0');
           sp.plasmaF = Game.setFixedInt(sp.plasmaF, DEPTH + 1);
           H.lanestat[i] |= PlasMask;
         } else if (p < PLASMARANGE) H.lanestat[i] |= PlasMask;
@@ -2577,7 +2671,7 @@ class Game {
           this.increaseScore(points);
           if (this.options.showFuseScores && zap !== -2) this.addFLScore(x, y, points);
           this.blowFuseBall(x, y, g.unitlen[l], b.rotation);
-          this.sound('Blow');
+          this.sound('Blow', 'B11');
         }
       }
     }
@@ -2758,7 +2852,7 @@ class Game {
       this.addCrack(x, yy, -dx >> 2, -dy >> 2, L.puColor, g.unitlen[depth], PulsarCrack, p.rotation, -2 * p.direction, 10);
       L.puCount--;
       L.totalCount--;
-      this.sound('Splitter');
+      this.sound('Splitter', 'B13');
       this.increaseScore(L.puPoints);
       p.state = INACTIVE;
       this.activePulsars--;
@@ -2768,7 +2862,7 @@ class Game {
   updatePulsars() {
     const g = this.grid, L = this.level;
     let power = this.frameCounter & 31;
-    if (this.activePulsars && power === 30) this.sound('Phazer2');
+    if (this.activePulsars && power === 30) this.sound('Phazer2', 'B9');
     if (power > 15) power = 31 - power;
     this.pulsarPower = power;                    // 0..15..0 over 32 steps: how flat Pulsars are drawn
     for (const p of this.pulsars) {
@@ -3221,6 +3315,7 @@ class LogoSweep {
 
 
 
+
 const NOEVENT = 0, LIGHTNING = 1, ZOOMSTART = 6, DELAY = 7;
 const DELAYTIME = 110;
 const ZOOMSTEPS = 20, JITTERTIME = 6;
@@ -3260,6 +3355,7 @@ class TitleSequence {
     this.demo = null;
     this.idle = 0;
     this.events = [];
+    this.sounds = [];
     this.stepCount = 0;
   }
 
@@ -3288,11 +3384,13 @@ class TitleSequence {
   // input: { start, quit } — any key or click starts a game; Q, Escape or Return leaves.
   step(input = {}) {
     this.events = [];
+    this.sounds = [];
     this.stepCount++;
     if (this.demo) {
       if (input.start) { this.endDemo(); return 'start'; }   // GamePeekEvent stops the demo
       this.demo.step();
       this.events = this.demo.events;
+      this.sounds = this.demo.sounds;
       if (this.demo.phase === 'over') this.endDemo();
       return null;
     }
@@ -3398,7 +3496,9 @@ class TitleSequence {
   }
 
   erase() { this.texts = []; this.numbers = []; }
-  hitBlast() { this.events.push('Blast'); }
+  // Sound Kit calls, as in the game (Game.sound).
+  sound(id, ...calls) { this.events.push(id); for (const c of calls) this.sounds.push(parseCall(id, c)); }
+  hitBlast() { this.sound('Blast', 'A999', 'B999!'); }
   firework() {
     const x = this.rng.posRandom() % FRAME.right, y = this.rng.posRandom() % FRAME.bottom, c = this.rng.posRandom() % 7;
     this.explosions.add(x, y, 2, c);
@@ -3528,7 +3628,7 @@ class TitleSequence {
       this.phaze = ZOOMSTEPS + 1;
     }
     this.drawZoom();
-    if (!this.phaze) { this.events.push('PhazerOut'); this.specialEvent = NOEVENT; }
+    if (!this.phaze) { this.sound('PhazerOut', 'B0'); this.specialEvent = NOEVENT; }
   }
 
   drawZoom() {
@@ -3570,6 +3670,7 @@ class TitleSequence {
 // Arcade lists the levels the script allows for an Arcade start up to the highest level completed
 // in the previous game (at least 9); Practice lists every Practice start up to level 95. Slot 0 is
 // the saved game. The screen runs at 6 ticks per step (VA.FrameSpeed = 6), half the game's rate.
+
 
 
 
@@ -3641,6 +3742,7 @@ class LevelSelect {
     this.dlist = new DisplayList();
     this.frameCounter = frameCounter;
     this.events = [];
+    this.sounds = [];
     this.render();
   }
 
@@ -3655,10 +3757,12 @@ class LevelSelect {
   // 'cancel' to go back, else null.
   step(input = {}) {
     this.events = [];
+    this.sounds = [];
     const reallevel = this.thelevel + (this.theoffset > this.box / 2 ? 1 : 0);
     if (input.cancel) return 'cancel';
     if (input.choose) {
       this.events.push('PhazerIn');
+      this.sounds.push(parseCall('PhazerIn', 'A0'), parseCall('PhazerIn', 'B0'));
       const e = this.stable[reallevel];
       return { level: e.levelnumber, saved: !!e.saved };
     }
@@ -3732,6 +3836,7 @@ class LevelSelect {
 
 
 
+
 const TABLE_SIZE = 51;
 const OWN = 2 * 9, RANK_COLOUR = 4 * 9, GAMEOVERDELAY = 60, MAXROTLETTER = 20, SUBROTATION = 5;
 const FIRST = 64, LAST = 93;                     // the letter ring runs '@' to ']'
@@ -3763,6 +3868,7 @@ class GameOver {
     this.numbers = [];
     this.stage = 'blank';                        // the VAStep before the screen is cleared
     this.events = [];
+    this.sounds = [];
     this.entered = false;
     this.ticks = 3;
   }
@@ -3779,8 +3885,12 @@ class GameOver {
 
   // input: { any, mx, click, key, enter, backspace }. Returns 'done' when the sequence is over;
   // this.table then holds the table to keep (unchanged when the score did not make it).
+  // Sound Kit calls, as in the game (Game.sound).
+  sound(id, ...calls) { this.events.push(id); for (const c of calls) this.sounds.push(parseCall(id, c)); }
+
   step(input = {}) {
     this.events = [];
+    this.sounds = [];
     this.dlist.clear();
     this.ticks = 3;
     let out = null;
@@ -3846,7 +3956,7 @@ class GameOver {
     if (this.sy < f.bottom / 4) this.doneloop++;
     let done = this.doneloop > 0;
     if (this.sy < f.bottom / 4 + rowH && this.rank < 4) done = true;
-    this.events.push('Bonk');
+    this.sound('Bonk', 'A1');
     this.del = Math.max(0, this.del - 1);
     if (input.any) this.del = 0;
     this.ticks = this.del + 2;
@@ -3892,16 +4002,16 @@ class GameOver {
   initialsStep(input) {
     let done = false;
     if (input.click) {
-      this.events.push('Springy');
+      this.sound('Springy', 'A1');
       this.name[this.index] = this.currentchar;
       this.typed[this.index] = this.currentchar;
       if (++this.index === 5) done = true;
     }
     if (input.enter) done = true;
     else if (input.backspace) {
-      if (this.index > 0) { this.events.push('Whiz'); this.index--; this.name[this.index] = ' '; this.typed[this.index] = '.'; }
+      if (this.index > 0) { this.sound('Whiz', 'B1'); this.index--; this.name[this.index] = ' '; this.typed[this.index] = '.'; }
     } else if (input.key) {
-      this.events.push('Bonk');
+      this.sound('Bonk', 'A1');
       const ch = input.key.toUpperCase();
       this.name[this.index] = ch;
       this.typed[this.index] = ch;
@@ -4281,7 +4391,8 @@ function unpackInput(p) {
 // The defaults are the shipped resources: SCOR 128 / 129 (tables), SVGM 128 / 129 (saved games).
 
 const RECORDS_VERSION = 1;
-const SETTINGS_VERSION = 2;
+const SETTINGS_VERSION = 3;
+const AUDIO_MIXING = ['classic', 'layered'];
 const MOUSE_MODE_NAMES = ['right-clockwise', 'left-clockwise', 'up-clockwise', 'down-clockwise', 'directional'];
 
 const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
@@ -4295,7 +4406,11 @@ function defaultRecords(data) {
 }
 
 function defaultSettings() {
-  return { version: SETTINGS_VERSION, mouseMode: 'right-clockwise', sensitivity: 4, reverseKeys: false, restart: 0, showFuseScores: true };
+  return {
+    version: SETTINGS_VERSION, mouseMode: 'right-clockwise', sensitivity: 4, reverseKeys: false, restart: 0, showFuseScores: true,
+    // Sound (M3B). Sound on and loud sounds on, as DFLT 128 of the shipped game (soundOff 0, noLoudSounds 0).
+    masterVolume: 70, sfxVolume: 100, muted: false, loudSounds: true, audioMixing: 'classic',
+  };
 }
 
 // A table must have 51 entries of a whole score (0 to 2^31-1) and a name of up to six characters.
@@ -4327,13 +4442,19 @@ function checkRecords(raw, data) {
   return { records: out, problems };
 }
 
-// Settings version 1 (M2A input options) had only the three control choices.
+// Settings version 1 (M2A input options) had only the three control choices; version 2 (M3A) added
+// the mode and Show Fuseball Scores; version 3 (M3B) adds sound. Older versions take the new defaults.
+function audioDefaults(def) {
+  return { masterVolume: def.masterVolume, sfxVolume: def.sfxVolume, muted: def.muted, loudSounds: def.loudSounds, audioMixing: def.audioMixing };
+}
+
 function checkSettings(raw) {
   const def = defaultSettings(), problems = [];
   if (!raw || typeof raw !== 'object') return { settings: def, problems, migrated: false };
   let migrated = false;
   const src = { ...raw };
   if (raw.version === undefined || raw.version === 1) { migrated = true; src.restart = 0; src.showFuseScores = true; }
+  if (raw.version === undefined || raw.version === 1 || raw.version === 2) { migrated = true; Object.assign(src, audioDefaults(def)); }
   else if (raw.version !== SETTINGS_VERSION) { problems.push('settings: unknown version'); return { settings: def, problems, migrated: false }; }
   const out = { ...def };
   if (MOUSE_MODE_NAMES.includes(src.mouseMode)) out.mouseMode = src.mouseMode; else if (src.mouseMode !== undefined) problems.push('settings.mouseMode');
@@ -4341,6 +4462,9 @@ function checkSettings(raw) {
   if (typeof src.reverseKeys === 'boolean') out.reverseKeys = src.reverseKeys;
   if (src.restart === 0 || src.restart === 1) out.restart = src.restart; else problems.push('settings.restart');
   if (typeof src.showFuseScores === 'boolean') out.showFuseScores = src.showFuseScores; else problems.push('settings.showFuseScores');
+  for (const k of ['masterVolume', 'sfxVolume']) if (isInt(src[k], 0, 100)) out[k] = src[k]; else problems.push('settings.' + k);
+  for (const k of ['muted', 'loudSounds']) if (typeof src[k] === 'boolean') out[k] = src[k]; else problems.push('settings.' + k);
+  if (AUDIO_MIXING.includes(src.audioMixing)) out.audioMixing = src.audioMixing; else problems.push('settings.audioMixing');
   return { settings: out, problems, migrated };
 }
 
@@ -4351,7 +4475,10 @@ function checkSettings(raw) {
 // defaults are used instead.
 
 
-const SETTINGS_KEY = 'arashi-redux.settings.v2';
+const SETTINGS_KEY = 'arashi-redux.settings.v3';
+// Older keys, newest first. They are read once when there is no current record; the M3A key is left
+// in place so an older build on the same site still finds its settings.
+const PREVIOUS_SETTINGS_KEY = 'arashi-redux.settings.v2';
 const LEGACY_SETTINGS_KEY = 'arashi-redux.controls.v1';
 const RECORDS_KEY = 'arashi-redux.records.v1';
 
@@ -4378,12 +4505,18 @@ class Storage {
     let { value, corrupt } = read(this.store, SETTINGS_KEY);
     if (corrupt !== undefined && corrupt !== null) { this.keepCorrupt(SETTINGS_KEY, corrupt); value = null; }
     let legacy = false;
+    let previous = false;
+    if (value === null) {
+      const v2 = read(this.store, PREVIOUS_SETTINGS_KEY);
+      if (v2.value) { value = v2.value; previous = true; }
+    }
     if (value === null) {
       const old = read(this.store, LEGACY_SETTINGS_KEY);
       if (old.value) { value = old.value; legacy = true; }
     }
     const { settings, problems } = checkSettings(value);
     this.problems.push(...problems);
+    if (previous) this.saveSettings(settings);
     if (legacy) { this.saveSettings(settings); try { this.store.removeItem(LEGACY_SETTINGS_KEY); } catch { /* ignore */ } }
     return settings;
   }
@@ -4414,10 +4547,401 @@ class MemoryStore {
   removeItem(k) { this.map.delete(k); }
 }
 
+// ---- src/audio/channels.mjs ----
+// SPDX-License-Identifier: GPL-2.0-only
+// Which sound plays where: the channel rules of the STORM Sound Kit (SoundKit.c PlayA, PlayB),
+// Copyright (c) 1990-1991 Juri Munkki (MIT). Pure and deterministic: time is passed in, in seconds of
+// game time, so the same calls always give the same result. The Web Audio side only carries it out.
+//
+// Classic (the original): two channels, A and B. A call takes its channel when its priority is at
+// least the channel's priority, or the channel is idle; it then cuts whatever was playing there.
+// Otherwise it borrows the other channel if that one is idle, at priority 0; otherwise it is dropped.
+// Both channels are mixed at half level each, so a sound on both channels at once is twice as loud
+// ("loud sounds"; the option "No Loud Sounds" leaves out the second call).
+//
+// Layered (not in the original; an option): every call gets its own voice, up to eight; priorities
+// are ignored and the oldest voice gives way.
+
+
+
+const MIXING_MODES = ['classic', 'layered'];
+const LAYERED_VOICES = 8;
+const TRACE_LENGTH = 400;
+
+class SoundKit {
+  constructor({ mode = 'classic', duration = originalSeconds } = {}) {
+    this.mode = MIXING_MODES.includes(mode) ? mode : 'classic';
+    this.duration = duration;
+    this.trace = [];
+    this.reset();
+  }
+
+  // Silence: every channel idle (used on pause, resume and when a screen ends).
+  reset() {
+    this.channels = { A: { id: null, priority: 0, end: 0 }, B: { id: null, priority: 0, end: 0 } };
+    this.voices = [];
+    this.serial = 0;
+  }
+
+  busy(name, now) { const c = this.channels[name]; return c.id !== null && c.end > now; }
+
+  // call: { channel, id, priority, loud }. Returns what to do: { voice, id, start, end } or null.
+  play(call, now, { loudSounds = true } = {}) {
+    let action = null, result;
+    if (call.loud && !loudSounds) result = 'skipped (No Loud Sounds)';
+    else if (this.mode === 'layered') {
+      if (this.voices.length >= LAYERED_VOICES) this.voices.shift();
+      const voice = 'L' + (this.serial++ % LAYERED_VOICES);
+      this.voices = this.voices.filter((v) => v !== voice);
+      this.voices.push(voice);
+      action = { voice, id: call.id, start: now, end: now + this.duration(call.id) };
+      result = voice;
+    } else {
+      const own = call.channel, other = own === 'A' ? 'B' : 'A';
+      let use = null, priority = call.priority;
+      if (call.priority >= this.channels[own].priority || !this.busy(own, now)) use = own;
+      else if (!this.busy(other, now)) { use = other; priority = 0; }
+      if (use) {
+        const end = now + this.duration(call.id);
+        this.channels[use] = { id: call.id, priority, end };
+        action = { voice: use, id: call.id, start: now, end };
+        result = use === own ? use : use + ' (borrowed, priority 0)';
+      } else result = 'dropped';
+    }
+    this.trace.push({ t: Math.round(now * 1000) / 1000, call: call.channel + call.priority + (call.loud ? '!' : '') + ' ' + call.id, result });
+    if (this.trace.length > TRACE_LENGTH) this.trace.shift();
+    return action;
+  }
+}
+
+// ---- src/audio/synth.mjs ----
+// SPDX-License-Identifier: GPL-2.0-only
+// Newly authored sound effects, made from the recipes below. No sample of the original game is
+// used or imitated sample by sample. Each recipe aims only at the original's broad character
+// (noisy or tonal, pitch rising or falling, where it is loud) and has exactly the original's length,
+// so channels stay busy as long as in the original. Rendered at the original's playback rate
+// (11127.27 Hz) and rounded to 7 bits like the Sound Kit's data, which gives the same lo-fi grain.
+//
+// A layer is: { wave, from, to, curve, start, end, env, duty, vibrato, lowpass, gain }
+//   wave     'square' | 'saw' | 'tri' | 'sine' | 'noise' (noise: a new random level `from`..`to` times a second)
+//   from/to  frequency in Hz at the layer's start and end; curve 'exp' (default) or 'lin'
+//   start/end seconds within the sound (default: the whole sound)
+//   env      [[seconds from the layer's start, level 0..1], ...], straight lines between points
+//   duty     square-wave duty cycle (default 0.5)
+//   vibrato  [rate Hz, depth as a fraction of the frequency]
+//   lowpass  [cutoff Hz at start, at end] (one-pole)
+//   gain     layer level (default 1)
+// Rendering is deterministic: noise comes from a small generator seeded by the sound's name.
+
+
+
+const SYNTH_RATE = ORIGINAL_RATE;
+
+const RECIPES = {
+  Blast: [   // title lightning: a crack, a second swell, a long rumbling tail
+    { wave: 'noise', from: 2600, to: 350, lowpass: [3500, 900], gain: 0.9, env: [[0, 0], [0.015, 0.7], [0.12, 0.45], [0.25, 1], [0.45, 0.5], [0.8, 0.6], [1.2, 0.3], [2.0, 0.35], [3.06, 0]] },
+    { wave: 'noise', from: 90, to: 40, gain: 0.5, env: [[0, 0], [0.2, 0.5], [1.5, 0.3], [3.06, 0]] },
+  ],
+  Blow: [    // explosion: loud noise falling in pitch, with a low thump
+    { wave: 'noise', from: 1400, to: 250, lowpass: [3000, 600], env: [[0, 1], [0.2, 0.85], [0.3, 0.45], [0.55, 0.25], [0.678, 0]] },
+    { wave: 'square', from: 90, to: 45, gain: 0.4, env: [[0, 0.5], [0.3, 0]] },
+  ],
+  Bonk: [    // ship changes lane: a short dull knock
+    { wave: 'sine', from: 160, to: 65, gain: 0.6, env: [[0, 1], [0.03, 0.6], [0.39, 0]] },
+    { wave: 'noise', from: 3000, to: 3000, gain: 0.3, env: [[0, 0.5], [0.015, 0]] },
+  ],
+  Dziung: [  // Spiker or plasma destroyed: a metallic twang that drops, then a low wobble
+    { wave: 'square', from: 640, to: 300, duty: 0.3, end: 0.55, gain: 0.8, env: [[0, 1], [0.15, 0.9], [0.25, 0.45], [0.55, 0]] },
+    { wave: 'tri', from: 130, to: 95, start: 0.5, vibrato: [7, 0.05], env: [[0, 0], [0.08, 0.6], [0.2, 0.5], [0.5, 0]] },
+  ],
+  PhazerIn: [   // shot: a quick falling zap
+    { wave: 'square', from: 2200, to: 700, vibrato: [45, 0.08], lowpass: [4000, 2500], gain: 0.8, env: [[0, 0.6], [0.2, 0.55], [0.27, 0]] },
+    { wave: 'noise', from: 3000, to: 1500, gain: 0.3, env: [[0, 0.5], [0.27, 0]] },
+  ],
+  PhazerOut: [  // zoom box, death by plasma: a bright tone sliding down
+    { wave: 'saw', from: 1500, to: 220, lowpass: [4000, 1200], env: [[0, 0.7], [0.05, 0.9], [0.25, 0.6], [0.345, 0]] },
+  ],
+  FallYell: [   // caught by a Flipper: a falling, wavering whistle (deliberately not a voice)
+    { wave: 'square', from: 1000, to: 140, duty: 0.35, vibrato: [6, 0.06], lowpass: [3000, 700], env: [[0, 0.3], [0.1, 0.9], [0.9, 0.7], [1.15, 0.4], [1.5, 0]] },
+    { wave: 'noise', from: 2500, to: 600, gain: 0.25, env: [[0, 0.25], [1.5, 0]] },
+  ],
+  FallZap: [    // Pulsar, Fuseball or spike death: crackling noise with a falling buzz
+    { wave: 'noise', from: 5000, to: 1400, gain: 0.7, env: [[0, 0.7], [0.1, 0.9], [0.15, 0.55], [0.45, 0.35], [0.553, 0]] },
+    { wave: 'square', from: 1900, to: 500, vibrato: [30, 0.15], gain: 0.35, env: [[0, 0.4], [0.5, 0]] },
+  ],
+  FlyThru: [    // level cleared: a long rising rush
+    { wave: 'noise', from: 300, to: 2600, lowpass: [800, 4000], gain: 0.6, env: [[0, 0.6], [0.3, 0.8], [3.5, 0.8], [3.9, 0.25], [4.371, 0]] },
+    { wave: 'saw', from: 70, to: 700, vibrato: [9, 0.04], gain: 0.35, env: [[0, 0.5], [3.6, 0.5], [4.37, 0]] },
+  ],
+  Phazer2: [    // Pulsar pulse: a short rising buzz
+    { wave: 'square', from: 500, to: 2600, duty: 0.4, gain: 0.6, env: [[0, 0.5], [0.1, 0.65], [0.22, 0.5], [0.286, 0]] },
+  ],
+  Splitter: [   // Pulsar destroyed: bright buzzing noise in two bursts
+    { wave: 'noise', from: 4200, to: 4200, gain: 0.6, env: [[0, 0.3], [0.05, 0.8], [0.3, 0.45], [0.35, 0.95], [0.45, 0.6], [0.687, 0]] },
+    { wave: 'square', from: 1900, to: 1600, vibrato: [23, 0.1], gain: 0.3, env: [[0, 0.35], [0.687, 0]] },
+  ],
+  Springy: [    // letter taken: a boing
+    { wave: 'sine', from: 1250, to: 300, end: 0.12, env: [[0, 1], [0.12, 0.6]] },
+    { wave: 'tri', from: 820, to: 800, start: 0.1, vibrato: [14, 0.35], env: [[0, 0.6], [0.2, 0.5], [0.536, 0]] },
+  ],
+  Swoosh: [     // Flipper destroyed: a high hiss
+    { wave: 'noise', from: 5200, to: 2600, lowpass: [5000, 2500], gain: 0.7, env: [[0, 0.55], [0.1, 0.65], [0.3, 0.6], [0.4, 0.35], [0.77, 0]] },
+  ],
+  Whiz: [       // plasma at the rim, letter deleted: a hiss that swells and fades
+    { wave: 'noise', from: 4000, to: 4000, lowpass: [1500, 3500], gain: 0.7, env: [[0, 0.15], [0.15, 0.95], [0.3, 0.25], [0.494, 0]] },
+    { wave: 'sine', from: 1900, to: 2300, gain: 0.25, env: [[0, 0.1], [0.15, 0.3], [0.494, 0]] },
+  ],
+  Zroom: [      // Tanker splits: a hum, a burst, a falling growl
+    { wave: 'saw', from: 460, to: 560, curve: 'lin', end: 0.2, env: [[0, 0.5], [0.1, 1], [0.2, 0.6]] },
+    { wave: 'noise', from: 2000, to: 400, start: 0.15, end: 0.6, gain: 0.6, env: [[0, 0.6], [0.45, 0.3]] },
+    { wave: 'square', from: 160, to: 60, duty: 0.4, start: 0.5, gain: 0.4, env: [[0, 0.4], [0.6, 0]] },
+  ],
+  ZZFreeLife: [ // extra ship: a soft three-note chime (the original is quiet too)
+    { wave: 'sine', from: 880, to: 880, end: 0.18, gain: 0.5, env: [[0, 0], [0.005, 1], [0.18, 0]] },
+    { wave: 'sine', from: 1175, to: 1175, start: 0.13, end: 0.33, gain: 0.5, env: [[0, 0], [0.005, 1], [0.2, 0]] },
+    { wave: 'sine', from: 1760, to: 1760, start: 0.28, gain: 0.5, env: [[0, 0], [0.005, 1], [0.256, 0]] },
+  ],
+  ZZSuperZap: [ // superzapper: an electric blast and a crackling tail
+    { wave: 'noise', from: 6000, to: 1500, end: 0.6, env: [[0, 0.4], [0.15, 0.9], [0.45, 0.8], [0.6, 0.3]] },
+    { wave: 'square', from: 2700, to: 450, end: 0.6, gain: 0.5, env: [[0, 0.3], [0.3, 0.5], [0.6, 0]] },
+    { wave: 'noise', from: 1800, to: 3200, start: 0.6, vibrato: [17, 0.5], env: [[0, 0.2], [0.8, 0.15], [1.114, 0]] },
+  ],
+};
+
+function seedOf(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0 || 1;
+}
+
+function envelope(points, t) {
+  if (t <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    const [t1, v1] = points[i];
+    if (t <= t1) { const [t0, v0] = points[i - 1]; return t1 === t0 ? v1 : v0 + ((v1 - v0) * (t - t0)) / (t1 - t0); }
+  }
+  return points[points.length - 1][1];
+}
+
+// The sound as numbers -1..1 at `rate` (default the original's rate), 7-bit steps.
+function renderSound(id, rate = SYNTH_RATE) {
+  const recipe = RECIPES[id];
+  if (!recipe) return null;
+  const length = Math.round((LENGTHS[id] / SYNTH_RATE) * rate), seconds = length / rate;
+  const out = new Float32Array(length);
+  recipe.forEach((layer, n) => {
+    let rng = seedOf(id + ':' + n);
+    const random = () => { rng ^= rng << 13; rng >>>= 0; rng ^= rng >>> 17; rng ^= rng << 5; rng >>>= 0; return rng / 2147483648 - 1; };
+    const start = layer.start || 0, end = Math.min(layer.end ?? seconds, seconds), span = end - start;
+    const duty = layer.duty ?? 0.5, gain = layer.gain ?? 1, lin = layer.curve === 'lin';
+    let phase = 0, held = random(), low = 0;
+    for (let i = Math.floor(start * rate); i < length && i / rate < end; i++) {
+      const t = i / rate - start, u = span > 0 ? t / span : 0;
+      let f = lin ? layer.from + (layer.to - layer.from) * u : layer.from * Math.pow(layer.to / layer.from, u);
+      if (layer.vibrato) f *= 1 + layer.vibrato[1] * Math.sin(2 * Math.PI * layer.vibrato[0] * t);
+      const before = phase;
+      phase += f / rate;
+      const p = phase - Math.floor(phase);
+      let v;
+      switch (layer.wave) {
+        case 'square': v = p < duty ? 1 : -1; break;
+        case 'saw': v = 2 * p - 1; break;
+        case 'tri': v = p < 0.5 ? 4 * p - 1 : 3 - 4 * p; break;
+        case 'sine': v = Math.sin(2 * Math.PI * p); break;
+        default: if (Math.floor(phase) !== Math.floor(before)) held = random(); v = held;
+      }
+      if (layer.lowpass) {
+        const fc = layer.lowpass[0] * Math.pow(layer.lowpass[1] / layer.lowpass[0], u);
+        low += (1 - Math.exp((-2 * Math.PI * fc) / rate)) * (v - low);
+        v = low;
+      }
+      out[i] += v * envelope(layer.env, t) * gain;
+    }
+  });
+  for (let i = 0; i < length; i++) out[i] = Math.max(-64, Math.min(63, Math.round(out[i] * 64))) / 64;
+  return out;
+}
+
+// A 16-bit mono WAV of a rendered sound, for listening outside the game (tools/render-sounds.mjs).
+function wavBytes(samples, rate) {
+  const n = samples.length, buf = new ArrayBuffer(44 + 2 * n), v = new DataView(buf);
+  const text = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  text(0, 'RIFF'); v.setUint32(4, 36 + 2 * n, true); text(8, 'WAVE'); text(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, Math.round(rate), true); v.setUint32(28, Math.round(rate) * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  text(36, 'data'); v.setUint32(40, 2 * n, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + 2 * i, Math.round(samples[i] * 32767), true);
+  return new Uint8Array(buf);
+}
+
+// ---- src/audio/engine.mjs ----
+// SPDX-License-Identifier: GPL-2.0-only
+// The browser side of sound: Web Audio, volume, mute, unlock on a user gesture, pause and resume.
+// It only receives the sound calls each step produced and never touches the game: the simulation,
+// its random numbers and its replays are the same with sound on, off or unavailable.
+//
+// Graph: one source per voice -> voice gain (0.5: the original pre-halves each channel) -> effects
+// gain (effects volume) -> master gain (master volume, mute) -> speakers.
+// A browser without Web Audio, or one that refuses to start it, simply stays silent.
+
+
+
+
+const VOICE_LEVEL = 0.5;
+
+function defaultContext() {
+  const Ctx = typeof globalThis.AudioContext === 'function' ? globalThis.AudioContext
+    : typeof globalThis.webkitAudioContext === 'function' ? globalThis.webkitAudioContext : null;
+  return Ctx ? () => new Ctx() : null;
+}
+
+class AudioEngine {
+  // createContext: () => AudioContext, or null when there is none (tests pass a fake).
+  // sounds: id -> Float32Array at SYNTH_RATE (default: the authored effects). A verified set of
+  // original sounds could be passed here later without any other change.
+  constructor({ createContext = defaultContext(), sounds = renderSound, settings = {} } = {}) {
+    this.createContext = createContext;
+    this.sounds = sounds;
+    this.ctx = null;
+    this.state = createContext ? 'locked' : 'unavailable';   // locked until a user gesture starts it
+    this.kit = new SoundKit();
+    this.sources = {};
+    this.buffers = new Map();
+    this.played = 0;
+    this.apply(settings);
+  }
+
+  apply(settings) {
+    this.settings = {
+      masterVolume: settings.masterVolume ?? 70, sfxVolume: settings.sfxVolume ?? 100, muted: !!settings.muted,
+      loudSounds: settings.loudSounds ?? true, audioMixing: settings.audioMixing || 'classic',
+    };
+    if (this.kit.mode !== this.settings.audioMixing) { this.stopAll(); this.kit = new SoundKit({ mode: this.settings.audioMixing }); }
+    this.setGains();
+  }
+
+  setGains() {
+    if (!this.master) return;
+    const s = this.settings, t = this.ctx.currentTime;
+    this.master.gain.setValueAtTime(s.muted ? 0 : s.masterVolume / 100, t);
+    this.effects.gain.setValueAtTime(s.sfxVolume / 100, t);
+  }
+
+  // Call from a user gesture (click, key). Creates the context the first time and starts it.
+  unlock() {
+    if (this.state === 'unavailable' || this.state === 'failed') return;
+    if (this.ctx && this.state === 'running' && this.ctx.state === 'running') return;
+    try {
+      if (!this.ctx) {
+        this.ctx = this.createContext();
+        this.master = this.ctx.createGain();
+        this.effects = this.ctx.createGain();
+        this.effects.connect(this.master);
+        this.master.connect(this.ctx.destination);
+        this.setGains();
+      }
+      const p = this.ctx.resume && this.ctx.resume();
+      this.state = this.ctx.state === 'running' ? 'running' : 'starting';
+      if (p && p.then) p.then(() => { if (this.state === 'starting') this.state = 'running'; }, () => { this.state = 'locked'; });
+    } catch (e) {
+      this.state = 'failed';
+      this.ctx = null;
+    }
+  }
+
+  // Pause, hidden tab, lost focus: stop every sound now and suspend the context. Nothing is queued
+  // meanwhile, so nothing plays late when the game resumes.
+  suspend() {
+    this.stopAll();
+    this.kit.reset();
+    if (this.ctx && this.ctx.state === 'running') {
+      try { const p = this.ctx.suspend(); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }   // rejects if the page is leaving
+    }
+    if (this.state === 'running' || this.state === 'starting') this.state = 'suspended';
+  }
+
+  resume() {
+    this.stopAll();
+    this.kit.reset();
+    if (this.ctx) this.unlock();
+  }
+
+  stopAll() {
+    for (const k of Object.keys(this.sources)) this.stopVoice(k);
+  }
+
+  stopVoice(voice) {
+    const src = this.sources[voice];
+    if (!src) return;
+    try { src.stop(); } catch { /* already ended */ }
+    try { src.disconnect(); } catch { /* ignore */ }
+    delete this.sources[voice];
+  }
+
+  buffer(id) {
+    if (this.buffers.has(id)) return this.buffers.get(id);
+    const data = this.sounds(id);
+    let buf = null;
+    if (data && data.length) {
+      buf = this.ctx.createBuffer(1, data.length, SYNTH_RATE);
+      if (buf.copyToChannel) buf.copyToChannel(data, 0); else buf.getChannelData(0).set(data);
+    }
+    this.buffers.set(id, buf);
+    return buf;
+  }
+
+  // calls: the sound calls of one step; now: game time in seconds (from the step clock).
+  // The channel decisions are made even while silent, so they never depend on the browser.
+  handle(calls, now) {
+    if (!calls || !calls.length) return;
+    for (const call of calls) {
+      const action = this.kit.play(call, now, { loudSounds: this.settings.loudSounds });
+      if (!action || !this.ctx || (this.state !== 'running' && this.state !== 'starting')) continue;
+      if (this.settings.muted || this.settings.masterVolume === 0 || this.settings.sfxVolume === 0) continue;
+      try {
+        const buf = this.buffer(action.id);
+        if (!buf) continue;
+        this.stopVoice(action.voice);
+        const src = this.ctx.createBufferSource(), level = this.ctx.createGain();
+        src.buffer = buf;
+        level.gain.value = VOICE_LEVEL;
+        src.connect(level);
+        level.connect(this.effects);
+        src.onended = () => { if (this.sources[action.voice] === src) delete this.sources[action.voice]; try { level.disconnect(); } catch { /* ignore */ } };
+        src.start();
+        this.sources[action.voice] = src;
+        this.played++;
+      } catch (e) {
+        this.state = 'failed';
+      }
+    }
+  }
+
+  // For the sound check on the page: play one effect on its own, ignoring the channel rules.
+  preview(id) {
+    this.unlock();
+    if (!this.ctx) return false;
+    this.stopVoice('preview');
+    const buf = this.buffer(id);
+    if (!buf) return false;
+    const src = this.ctx.createBufferSource(), level = this.ctx.createGain();
+    src.buffer = buf;
+    level.gain.value = VOICE_LEVEL;
+    src.connect(level);
+    level.connect(this.effects);
+    src.start();
+    this.sources.preview = src;
+    return true;
+  }
+
+  get trace() { return this.kit.trace; }
+}
+
 // ---- src/app/main.mjs ----
 // SPDX-License-Identifier: GPL-2.0-only
 // Browser shell: page wiring, the screen sequence, the fixed-step loop, pause rules, mouse capture
-// and storage. Game rules live in src/core, the screens around the game in src/shell.
+// storage and sound. Game rules live in src/core, the screens around the game in src/shell, sound in
+// src/audio (which only hears the sound calls each step makes; it never affects the game).
 //
 // The sequence follows the original (Flashmain.c main, PlayGame, DoCompleteGame): the options
 // panel (the original's start-up dialog), then the title loop; any key or click goes to the level
@@ -4430,9 +4954,12 @@ class MemoryStore {
 
 
 
+
+
 const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Space', 'KeyE'];
 const TICK_MS = 1000 / 60.15;                    // one Macintosh tick
 const MAX_STEPS_PER_FRAME = 8;                   // a longer stall is dropped, not replayed
+const VOLUME_KEYS = { '-': -1, '_': -1, '=': 1, '+': 1 };   // GameEvent.c: SKVolume(volume -/+ 1), 0 to 8
 
 function startApp(data, win = window) {
   const doc = win.document, $ = (id) => doc.getElementById(id);
@@ -4441,6 +4968,8 @@ function startApp(data, win = window) {
   const note = $('note'), modeSelect = $('mouse-mode'), sensSelect = $('sensitivity'), reverseKeys = $('reverse-keys');
   const gameModeSelect = $('game-mode'), fuseScores = $('fuse-scores'), saveButton = $('save-game'), endButton = $('end-game');
   const shellOptions = $('shell-options'), status = $('status');
+  const masterVolume = $('master-volume'), sfxVolume = $('sfx-volume'), muted = $('muted'), loudSounds = $('loud-sounds');
+  const audioMixing = $('audio-mixing'), soundCheck = $('sound-check'), soundPlay = $('sound-play'), audioState = $('audio-state');
   const params = new URLSearchParams(win.location.search);
   // Review starts (?level=N, ?seed=N) skip the title and level select and never touch the tables.
   const review = params.has('level') || params.has('seed') ? { level: Math.max(1, Math.trunc(Number(params.get('level')) || 1)), seed: params.has('seed') ? Number(params.get('seed')) : null } : null;
@@ -4451,6 +4980,9 @@ function startApp(data, win = window) {
   const settings = storage.loadSettings();
   const records = storage.loadRecords();
   const input = new InputState();
+  let audio;
+  try { audio = new AudioEngine({ settings }); } catch { audio = new AudioEngine({ createContext: null, settings }); }
+  let audioClock = 0;                               // game time in seconds: the steps' ticks, never the wall clock
   const options = { ...DEFAULT_OPTIONS };
   const selectMemory = { thelevel: 0 };            // STLevelSelect.c keeps it in a static variable
   let highestLastLevel = 9;                         // GameLoop.c: kept while the program runs
@@ -4466,6 +4998,11 @@ function startApp(data, win = window) {
     reverseKeys.checked = settings.reverseKeys;
     gameModeSelect.value = String(settings.restart);
     fuseScores.checked = settings.showFuseScores;
+    masterVolume.value = String(settings.masterVolume);
+    sfxVolume.value = String(settings.sfxVolume);
+    muted.checked = settings.muted;
+    loudSounds.checked = settings.loudSounds;
+    audioMixing.value = settings.audioMixing;
   }
   function readOptions() {
     settings.mouseMode = modeSelect.value;
@@ -4479,6 +5016,13 @@ function startApp(data, win = window) {
     options.sensitivity = settings.sensitivity;
     options.showFuseScores = settings.showFuseScores;
     input.reverseKeys = settings.reverseKeys;
+    settings.masterVolume = Math.max(0, Math.min(100, Math.round(Number(masterVolume.value)) || 0));
+    settings.sfxVolume = Math.max(0, Math.min(100, Math.round(Number(sfxVolume.value)) || 0));
+    settings.muted = muted.checked;
+    settings.loudSounds = loudSounds.checked;
+    settings.audioMixing = audioMixing.value === 'layered' ? 'layered' : 'classic';
+    audio.apply(settings);
+    showAudioState();
     if (screen instanceof Game) {
       Object.assign(screen.options, { absMove: options.absMove, rotationType: options.rotationType, sensitivity: options.sensitivity });
       if (replay) replay.optionChanges.push({ step: replay.steps.length, options: { ...screen.options } });
@@ -4486,6 +5030,24 @@ function startApp(data, win = window) {
     storage.saveSettings(settings);
   }
   const inGame = () => screen instanceof Game || screen instanceof GameOver;
+
+  // ---- sound ----------------------------------------------------------------------------------
+  function showAudioState() {
+    const s = audio.state;
+    audioState.textContent = s === 'unavailable' ? 'No sound in this browser (Web Audio missing).'
+      : s === 'failed' ? 'Sound could not be started in this browser.'
+        : s === 'locked' ? 'Sound starts with the first click or key.'
+          : settings.muted ? 'Sound muted.' : `Sound on (${settings.masterVolume}%).`;
+  }
+  function unlockAudio() { audio.unlock(); showAudioState(); }
+  // Original -/+ keys: the volume in eight steps (SKVolume 0..8), here the master volume.
+  const VOLUME_STEPS = [0, 13, 25, 38, 50, 63, 75, 88, 100];
+  function volumeKey(dir) {
+    const v = settings.masterVolume;
+    const next = dir < 0 ? [...VOLUME_STEPS].reverse().find((x) => x < v) ?? 0 : VOLUME_STEPS.find((x) => x > v) ?? 100;
+    masterVolume.value = String(next);
+    readOptions();
+  }
 
   // ---- drawing --------------------------------------------------------------------------------
   function resize() {
@@ -4562,6 +5124,8 @@ function startApp(data, win = window) {
   }
 
   function begin() {
+    unlockAudio();
+    audio.resume();
     overlay.hidden = true;
     paused = false;
     input.clear();
@@ -4582,12 +5146,20 @@ function startApp(data, win = window) {
     acc = 0; last = null;
     dragging = false;
     if (doc.pointerLockElement === canvas) doc.exitPointerLock();
+    audio.suspend();                               // stop now; nothing is kept to play later
     showPanel('Paused', reason + ' Nothing happens while paused; select Resume to continue.', 'Resume');
     draw();
   }
 
   // One step of whichever screen is up. Inputs that only mean "a press happened" are consumed here.
   function stepScreen() {
+    const stepped = screen, ticks = screen.stepTicks();
+    const result = stepOne();
+    audio.handle(stepped.sounds, audioClock);       // after the step; the game never sees this
+    audioClock += ticks / 60.15;
+    return result;
+  }
+  function stepOne() {
     const presses = pending;
     pending = { start: false, quit: false, click: false, keys: [], scroll: 0 };
     if (screen instanceof Game) {
@@ -4651,7 +5223,7 @@ function startApp(data, win = window) {
 
   // ---- controls -------------------------------------------------------------------------------
   primary.addEventListener('click', () => {
-    if (paused) { paused = false; overlay.hidden = true; input.clear(); acc = 0; last = null; canvas.focus(); capture(); describe(); return; }
+    if (paused) { paused = false; overlay.hidden = true; input.clear(); acc = 0; last = null; unlockAudio(); audio.resume(); canvas.focus(); capture(); describe(); return; }
     screen = null;
     begin();
   });
@@ -4670,11 +5242,20 @@ function startApp(data, win = window) {
     stepScreen();
     draw();
   });
-  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores]) control.addEventListener('change', readOptions);
+  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores, muted, loudSounds, audioMixing]) control.addEventListener('change', readOptions);
+  for (const control of [masterVolume, sfxVolume]) control.addEventListener('input', readOptions);
+  for (const id of SOUND_IDS) {
+    if (UNREACHED.includes(id)) continue;
+    const o = doc.createElement('option');
+    o.value = o.textContent = id;
+    soundCheck.appendChild(o);
+  }
+  soundPlay.addEventListener('click', () => { audio.preview(soundCheck.value); showAudioState(); });
 
   canvas.addEventListener('mousedown', (e) => {
     if (paused || !screen) return;
     e.preventDefault();
+    unlockAudio();
     canvas.focus();
     if (e.button === 1) { pause('Middle button pressed.'); return; }
     if (e.button === 0 && doc.pointerLockElement !== canvas) { dragging = true; capture(); }
@@ -4698,6 +5279,12 @@ function startApp(data, win = window) {
   canvas.addEventListener('auxclick', (e) => e.preventDefault());
 
   win.addEventListener('keydown', (e) => {
+    if (Object.hasOwn(VOLUME_KEYS, e.key) && !(e.target && /^(INPUT|SELECT)$/.test(e.target.tagName) && e.target.type !== 'checkbox')) {
+      e.preventDefault();
+      volumeKey(VOLUME_KEYS[e.key]);
+      return;
+    }
+    if (screen && !paused && overlay.hidden) unlockAudio();
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (screen && !paused && overlay.hidden) { e.preventDefault(); pause(e.code === 'KeyP' ? 'P pressed.' : 'Escape pressed.'); }
       return;
@@ -4734,11 +5321,13 @@ function startApp(data, win = window) {
     get replay() { return replay; },
     get captureFailed() { return captureFailed; },
     get highestLastLevel() { return highestLastLevel; },
-    records, settings, review, input, pause, storageProblems: storage.problems,
+    get audioClock() { return audioClock; },
+    records, settings, review, input, pause, audio, storageProblems: storage.problems,
   };
 
   settingsToForm();
   readOptions();
+  showAudioState();
   resize();
   showPanel('Arashi Redux', review
     ? `Review start: level ${review.level}${review.seed !== null ? ', seed ' + review.seed : ''}. Goes straight into the game; scores and progress are not recorded.`

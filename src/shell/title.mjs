@@ -10,6 +10,7 @@ import { Game } from '../core/game.mjs';
 import { FRAME } from '../core/grid.mjs';
 import { MAX_SCALE, FONT_SCALE, BG2, DisplayList, Fractals, Explosions, textBlock, byteColor } from './vector.mjs';
 import { LogoSweep, HORIZONTAL } from './logo.mjs';
+import { parseCall } from '../audio/sounds.mjs';
 
 const NOEVENT = 0, LIGHTNING = 1, ZOOMSTART = 6, DELAY = 7;
 const DELAYTIME = 110;
@@ -50,6 +51,7 @@ export class TitleSequence {
     this.demo = null;
     this.idle = 0;
     this.events = [];
+    this.sounds = [];
     this.stepCount = 0;
   }
 
@@ -78,11 +80,13 @@ export class TitleSequence {
   // input: { start, quit } — any key or click starts a game; Q, Escape or Return leaves.
   step(input = {}) {
     this.events = [];
+    this.sounds = [];
     this.stepCount++;
     if (this.demo) {
       if (input.start) { this.endDemo(); return 'start'; }   // GamePeekEvent stops the demo
       this.demo.step();
       this.events = this.demo.events;
+      this.sounds = this.demo.sounds;
       if (this.demo.phase === 'over') this.endDemo();
       return null;
     }
@@ -188,7 +192,9 @@ export class TitleSequence {
   }
 
   erase() { this.texts = []; this.numbers = []; }
-  hitBlast() { this.events.push('Blast'); }
+  // Sound Kit calls, as in the game (Game.sound).
+  sound(id, ...calls) { this.events.push(id); for (const c of calls) this.sounds.push(parseCall(id, c)); }
+  hitBlast() { this.sound('Blast', 'A999', 'B999!'); }
   firework() {
     const x = this.rng.posRandom() % FRAME.right, y = this.rng.posRandom() % FRAME.bottom, c = this.rng.posRandom() % 7;
     this.explosions.add(x, y, 2, c);
@@ -318,7 +324,7 @@ export class TitleSequence {
       this.phaze = ZOOMSTEPS + 1;
     }
     this.drawZoom();
-    if (!this.phaze) { this.events.push('PhazerOut'); this.specialEvent = NOEVENT; }
+    if (!this.phaze) { this.sound('PhazerOut', 'B0'); this.specialEvent = NOEVENT; }
   }
 
   drawZoom() {
