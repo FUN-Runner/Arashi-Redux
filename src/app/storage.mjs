@@ -4,10 +4,10 @@
 // defaults are used instead.
 import { checkRecords, checkSettings } from '../shell/records.mjs';
 
-export const SETTINGS_KEY = 'arashi-redux.settings.v3';
-// Older keys, newest first. They are read once when there is no current record; the M3A key is left
-// in place so an older build on the same site still finds its settings.
-export const PREVIOUS_SETTINGS_KEY = 'arashi-redux.settings.v2';
+export const SETTINGS_KEY = 'arashi-redux.settings.v4';
+// Older keys, newest first. They are read once when there is no current record and left in place,
+// so an older build on the same site (the preview) still finds its own settings.
+export const PREVIOUS_SETTINGS_KEYS = ['arashi-redux.settings.v3', 'arashi-redux.settings.v2'];
 export const LEGACY_SETTINGS_KEY = 'arashi-redux.controls.v1';
 export const RECORDS_KEY = 'arashi-redux.records.v1';
 
@@ -35,9 +35,10 @@ export class Storage {
     if (corrupt !== undefined && corrupt !== null) { this.keepCorrupt(SETTINGS_KEY, corrupt); value = null; }
     let legacy = false;
     let previous = false;
-    if (value === null) {
-      const v2 = read(this.store, PREVIOUS_SETTINGS_KEY);
-      if (v2.value) { value = v2.value; previous = true; }
+    for (const key of PREVIOUS_SETTINGS_KEYS) {
+      if (value !== null) break;
+      const old = read(this.store, key);
+      if (old.value) { value = old.value; previous = true; }
     }
     if (value === null) {
       const old = read(this.store, LEGACY_SETTINGS_KEY);

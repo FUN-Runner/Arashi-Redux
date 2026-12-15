@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultRecords, checkRecords, checkSettings, defaultSettings } from '../src/shell/records.mjs';
-import { Storage, MemoryStore, SETTINGS_KEY, PREVIOUS_SETTINGS_KEY, LEGACY_SETTINGS_KEY, RECORDS_KEY } from '../src/app/storage.mjs';
+import { Storage, MemoryStore, SETTINGS_KEY, PREVIOUS_SETTINGS_KEYS, LEGACY_SETTINGS_KEY, RECORDS_KEY } from '../src/app/storage.mjs';
+const [V3_KEY, V2_KEY] = PREVIOUS_SETTINGS_KEYS;
 import { data } from './helpers.mjs';
 
 test('defaults are the shipped tables and saved games', () => {
@@ -32,24 +33,30 @@ test('records: valid ones pass; each bad part falls back on its own and is repor
 });
 
 const AUDIO_DEFAULTS = { masterVolume: 70, sfxVolume: 100, muted: false, loudSounds: true, audioMixing: 'classic', soundSet: 'original' };
+const VISUAL_DEFAULTS = { look: 'classic', background: 'black', glow: 50, thickness: 150, particles: 40, trails: 0, reduceFlashing: 'auto', titleTreatment: 'classic' };
 
-test('settings: versions 1 and 2 migrate to 3 with sound on; unknown values fall back', () => {
+test('settings: versions 1, 2 and 3 migrate to 4 (sound on, the original look); unknown values fall back', () => {
   const v1 = { mouseMode: 'left-clockwise', sensitivity: 7, reverseKeys: true };
   const m = checkSettings(v1);
   assert.equal(m.migrated, true);
-  assert.deepEqual(m.settings, { version: 3, mouseMode: 'left-clockwise', sensitivity: 7, reverseKeys: true, restart: 0, showFuseScores: true, ...AUDIO_DEFAULTS });
+  assert.deepEqual(m.settings, { version: 4, mouseMode: 'left-clockwise', sensitivity: 7, reverseKeys: true, restart: 0, showFuseScores: true, ...AUDIO_DEFAULTS, ...VISUAL_DEFAULTS });
   const v2 = { version: 2, mouseMode: 'directional', sensitivity: 4, reverseKeys: false, restart: 1, showFuseScores: false };
   const m2 = checkSettings(v2);
   assert.equal(m2.migrated, true);
-  assert.deepEqual(m2.settings, { ...v2, version: 3, ...AUDIO_DEFAULTS });
+  assert.deepEqual(m2.settings, { ...v2, version: 4, ...AUDIO_DEFAULTS, ...VISUAL_DEFAULTS });
   assert.deepEqual(m2.problems, []);
-  const v3 = { ...defaultSettings(), restart: 1, showFuseScores: false, masterVolume: 35, sfxVolume: 0, muted: true, loudSounds: false, audioMixing: 'layered', soundSet: 'authored' };
-  assert.deepEqual(checkSettings(v3).settings, v3);
-  const bad = checkSettings({ version: 3, mouseMode: 'sideways', sensitivity: 5, restart: 3, showFuseScores: 'yes', masterVolume: 101, sfxVolume: 2.5, muted: 'no', loudSounds: 1, audioMixing: 'stereo', soundSet: 'mp3' });
+  const v3 = { version: 3, mouseMode: 'up-clockwise', sensitivity: 2, reverseKeys: false, restart: 1, showFuseScores: false, masterVolume: 35, sfxVolume: 0, muted: true, loudSounds: false, audioMixing: 'layered', soundSet: 'authored' };
+  const m3 = checkSettings(v3);
+  assert.equal(m3.migrated, true);
+  assert.deepEqual(m3.settings, { ...v3, version: 4, ...VISUAL_DEFAULTS }, 'sound settings kept, display defaults added');
+  const v4 = { ...v3, version: 4, look: 'redux', background: 'dynamic', glow: 0, thickness: 300, particles: 100, trails: 60, reduceFlashing: 'on', titleTreatment: 'outline' };
+  assert.deepEqual(checkSettings(v4).settings, v4);
+  const bad = checkSettings({ version: 4, mouseMode: 'sideways', sensitivity: 5, restart: 3, showFuseScores: 'yes', masterVolume: 101, sfxVolume: 2.5, muted: 'no', loudSounds: 1, audioMixing: 'stereo', soundSet: 'mp3',
+    look: 'neon', background: 'stars', glow: 101, thickness: 40, particles: -1, trails: 61, reduceFlashing: 'sometimes', titleTreatment: 'comic' });
   assert.deepEqual(bad.settings, defaultSettings());
-  assert.equal(bad.problems.length, 10);
+  assert.equal(bad.problems.length, 18);
   assert.deepEqual(checkSettings({ version: 9 }).settings, defaultSettings());
-  assert.deepEqual(defaultSettings(), { version: 3, mouseMode: 'right-clockwise', sensitivity: 4, reverseKeys: false, restart: 0, showFuseScores: true, ...AUDIO_DEFAULTS });
+  assert.deepEqual(defaultSettings(), { version: 4, mouseMode: 'right-clockwise', sensitivity: 4, reverseKeys: false, restart: 0, showFuseScores: true, ...AUDIO_DEFAULTS, ...VISUAL_DEFAULTS });
 });
 
 test('storage: round trip, legacy key migrated and removed, corrupt text kept aside', () => {
@@ -58,7 +65,7 @@ test('storage: round trip, legacy key migrated and removed, corrupt text kept as
   const settings = s.loadSettings();
   assert.equal(settings.mouseMode, 'directional');
   assert.equal(store.getItem(LEGACY_SETTINGS_KEY), null);
-  assert.equal(JSON.parse(store.getItem(SETTINGS_KEY)).version, 3);
+  assert.equal(JSON.parse(store.getItem(SETTINGS_KEY)).version, 4);
   const rec = s.loadRecords();
   rec.scores.arcade[1] = { score: 99999, name: 'ABCDE ' };
   assert.ok(s.saveRecords(rec));
@@ -70,20 +77,26 @@ test('storage: round trip, legacy key migrated and removed, corrupt text kept as
   assert.ok(t.problems.some((p) => /unreadable/.test(p)));
 });
 
-test('storage: M3A settings (v2 key) carry over to v3 and stay for older builds', () => {
+test('storage: M3B (v3 key) and M3A (v2 key) settings carry over to v4 and stay for older builds', () => {
   const store = new MemoryStore();
   const v2 = { version: 2, mouseMode: 'up-clockwise', sensitivity: 2, reverseKeys: true, restart: 1, showFuseScores: false };
-  store.setItem(PREVIOUS_SETTINGS_KEY, JSON.stringify(v2));
+  store.setItem(V2_KEY, JSON.stringify(v2));
   const settings = new Storage(store, data).loadSettings();
-  assert.deepEqual(settings, { ...v2, version: 3, ...AUDIO_DEFAULTS });
+  assert.deepEqual(settings, { ...v2, version: 4, ...AUDIO_DEFAULTS, ...VISUAL_DEFAULTS });
   assert.deepEqual(JSON.parse(store.getItem(SETTINGS_KEY)), settings);
-  assert.deepEqual(JSON.parse(store.getItem(PREVIOUS_SETTINGS_KEY)), v2, 'left untouched');
-  store.setItem(SETTINGS_KEY, JSON.stringify({ ...settings, masterVolume: 20 }));
-  assert.equal(new Storage(store, data).loadSettings().masterVolume, 20, 'the v3 record wins once it exists');
-  store.setItem(SETTINGS_KEY, '{broken');
-  const s = new Storage(store, data);
-  assert.equal(s.loadSettings().restart, 1, 'unreadable v3: falls back to the v2 record');
-  assert.equal(store.getItem(SETTINGS_KEY + '.corrupt'), '{broken');
+  assert.deepEqual(JSON.parse(store.getItem(V2_KEY)), v2, 'left untouched');
+  const fresh = new MemoryStore();
+  const v3 = { ...v2, version: 3, ...AUDIO_DEFAULTS, masterVolume: 20 };
+  fresh.setItem(V3_KEY, JSON.stringify(v3));
+  fresh.setItem(V2_KEY, JSON.stringify(v2));
+  assert.equal(new Storage(fresh, data).loadSettings().masterVolume, 20, 'the newest older record is used');
+  assert.deepEqual(JSON.parse(fresh.getItem(V3_KEY)), v3, 'the preview build keeps its own v3 record');
+  fresh.setItem(SETTINGS_KEY, JSON.stringify({ ...JSON.parse(fresh.getItem(SETTINGS_KEY)), look: 'redux' }));
+  assert.equal(new Storage(fresh, data).loadSettings().look, 'redux', 'the v4 record wins once it exists');
+  fresh.setItem(SETTINGS_KEY, '{broken');
+  const s = new Storage(fresh, data);
+  assert.equal(s.loadSettings().masterVolume, 20, 'unreadable v4: falls back to the v3 record');
+  assert.equal(fresh.getItem(SETTINGS_KEY + '.corrupt'), '{broken');
 });
 
 test('storage: a store that refuses writes does not break anything', () => {

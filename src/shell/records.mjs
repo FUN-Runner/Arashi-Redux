@@ -3,9 +3,13 @@
 // The defaults are the shipped resources: SCOR 128 / 129 (tables), SVGM 128 / 129 (saved games).
 
 export const RECORDS_VERSION = 1;
-export const SETTINGS_VERSION = 3;
+export const SETTINGS_VERSION = 4;
 export const AUDIO_MIXING = ['classic', 'layered'];
 export const SOUND_SET_NAMES = ['original', 'authored'];
+export const LOOK_NAMES = ['classic', 'redux'];
+export const BACKGROUND_NAMES = ['black', 'subtle', 'dynamic'];
+export const REDUCE_FLASHING_NAMES = ['auto', 'on', 'off'];
+export const TITLE_NAMES = ['classic', 'rule', 'outline', 'segment'];
 export const MOUSE_MODE_NAMES = ['right-clockwise', 'left-clockwise', 'up-clockwise', 'down-clockwise', 'directional'];
 
 const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
@@ -23,6 +27,9 @@ export function defaultSettings() {
     version: SETTINGS_VERSION, mouseMode: 'right-clockwise', sensitivity: 4, reverseKeys: false, restart: 0, showFuseScores: true,
     // Sound (M3B). Sound on and loud sounds on, as DFLT 128 of the shipped game (soundOff 0, noLoudSounds 0).
     masterVolume: 70, sfxVolume: 100, muted: false, loudSounds: true, audioMixing: 'classic', soundSet: 'original',
+    // Display (M3C). The original look by default; the Redux values are provisional until the owner's
+    // visual review. Reduced flashing follows the system's reduced-motion setting unless set.
+    ...visualDefaults(),
   };
 }
 
@@ -57,6 +64,10 @@ export function checkRecords(raw, data) {
 
 // Settings version 1 (M2A input options) had only the three control choices; version 2 (M3A) added
 // the mode and Show Fuseball Scores; version 3 (M3B) adds sound. Older versions take the new defaults.
+export function visualDefaults() {
+  return { look: 'classic', background: 'black', glow: 50, thickness: 150, particles: 40, trails: 0, reduceFlashing: 'auto', titleTreatment: 'classic' };
+}
+
 function audioDefaults(def) {
   return { masterVolume: def.masterVolume, sfxVolume: def.sfxVolume, muted: def.muted, loudSounds: def.loudSounds, audioMixing: def.audioMixing, soundSet: def.soundSet };
 }
@@ -68,6 +79,7 @@ export function checkSettings(raw) {
   const src = { ...raw };
   if (raw.version === undefined || raw.version === 1) { migrated = true; src.restart = 0; src.showFuseScores = true; }
   if (raw.version === undefined || raw.version === 1 || raw.version === 2) { migrated = true; Object.assign(src, audioDefaults(def)); }
+  if (raw.version === undefined || raw.version === 1 || raw.version === 2 || raw.version === 3) { migrated = true; Object.assign(src, visualDefaults()); }
   else if (raw.version !== SETTINGS_VERSION) { problems.push('settings: unknown version'); return { settings: def, problems, migrated: false }; }
   const out = { ...def };
   if (MOUSE_MODE_NAMES.includes(src.mouseMode)) out.mouseMode = src.mouseMode; else if (src.mouseMode !== undefined) problems.push('settings.mouseMode');
@@ -79,5 +91,9 @@ export function checkSettings(raw) {
   for (const k of ['muted', 'loudSounds']) if (typeof src[k] === 'boolean') out[k] = src[k]; else problems.push('settings.' + k);
   if (AUDIO_MIXING.includes(src.audioMixing)) out.audioMixing = src.audioMixing; else problems.push('settings.audioMixing');
   if (SOUND_SET_NAMES.includes(src.soundSet)) out.soundSet = src.soundSet; else if (src.soundSet !== undefined) problems.push('settings.soundSet');
+  for (const [k, names] of [['look', LOOK_NAMES], ['background', BACKGROUND_NAMES], ['reduceFlashing', REDUCE_FLASHING_NAMES], ['titleTreatment', TITLE_NAMES]]) {
+    if (names.includes(src[k])) out[k] = src[k]; else problems.push('settings.' + k);
+  }
+  for (const [k, lo, hi] of [['glow', 0, 100], ['thickness', 50, 300], ['particles', 0, 100], ['trails', 0, 60]]) if (isInt(src[k], lo, hi)) out[k] = src[k]; else problems.push('settings.' + k);
   return { settings: out, problems, migrated };
 }

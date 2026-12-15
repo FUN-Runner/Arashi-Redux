@@ -10,7 +10,8 @@ import { Game, DEFAULT_OPTIONS } from '../core/game.mjs';
 import { TitleSequence } from '../shell/title.mjs';
 import { LevelSelect } from '../shell/levelselect.mjs';
 import { GameOver } from '../shell/gameover.mjs';
-import { render } from '../render/canvas.mjs';
+import { Display } from '../render/display.mjs';
+import { TitleBrand } from '../shell/brand.mjs';
 import { InputState, packInput, MOUSE_MODES } from './input.mjs';
 import { Storage, MemoryStore } from './storage.mjs';
 import { AudioEngine } from '../audio/engine.mjs';
@@ -32,6 +33,8 @@ export function startApp(data, win = window, soundPack = null) {
   const gameModeSelect = $('game-mode'), fuseScores = $('fuse-scores'), saveButton = $('save-game'), endButton = $('end-game');
   const shellOptions = $('shell-options'), status = $('status');
   const masterVolume = $('master-volume'), sfxVolume = $('sfx-volume'), muted = $('muted'), loudSounds = $('loud-sounds');
+  const lookSelect = $('look'), backgroundSelect = $('background'), glowRange = $('glow'), thicknessRange = $('thickness');
+  const particlesRange = $('particles'), trailsRange = $('trails'), reduceFlashSelect = $('reduce-flashing'), titleSelect = $('title-treatment');
   const soundSet = $('sound-set'), audioMixing = $('audio-mixing'), soundCheck = $('sound-check'), soundPlay = $('sound-play'), audioState = $('audio-state');
   const params = new URLSearchParams(win.location.search);
   // Review starts (?level=N, ?seed=N) skip the title and level select and never touch the tables.
@@ -47,6 +50,12 @@ export function startApp(data, win = window, soundPack = null) {
   const soundsFor = (name) => (name === 'original' && originals ? originals : renderSound);
   let audio;
   try { audio = new AudioEngine({ settings, sounds: soundsFor(settings.soundSet) }); } catch { audio = new AudioEngine({ createContext: null, settings }); }
+  const motionQuery = win.matchMedia ? win.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const display = new Display({
+    createCanvas: (w, h) => { const c = doc.createElement('canvas'); c.width = w; c.height = h; return c; },
+    prefersReducedMotion: !!(motionQuery && motionQuery.matches),
+  });
+  let brand = new TitleBrand('classic');
   let audioClock = 0;                               // game time in seconds: the steps' ticks, never the wall clock
   const options = { ...DEFAULT_OPTIONS };
   const selectMemory = { thelevel: 0 };            // STLevelSelect.c keeps it in a static variable
@@ -68,6 +77,14 @@ export function startApp(data, win = window, soundPack = null) {
     muted.checked = settings.muted;
     loudSounds.checked = settings.loudSounds;
     audioMixing.value = settings.audioMixing;
+    lookSelect.value = settings.look;
+    backgroundSelect.value = settings.background;
+    glowRange.value = String(settings.glow);
+    thicknessRange.value = String(settings.thickness);
+    particlesRange.value = String(settings.particles);
+    trailsRange.value = String(settings.trails);
+    reduceFlashSelect.value = settings.reduceFlashing;
+    titleSelect.value = settings.titleTreatment;
     soundSet.value = originals ? settings.soundSet : 'authored';
     soundSet.querySelector('option[value=original]').disabled = !originals;
   }
@@ -91,6 +108,7 @@ export function startApp(data, win = window, soundPack = null) {
     if (originals) settings.soundSet = soundSet.value === 'authored' ? 'authored' : 'original';
     audio.apply(settings);
     audio.useSounds(soundsFor(settings.soundSet));
+    readDisplay();
     showAudioState();
     if (screen instanceof Game) {
       Object.assign(screen.options, { absMove: options.absMove, rotationType: options.rotationType, sensitivity: options.sensitivity });
@@ -99,6 +117,24 @@ export function startApp(data, win = window, soundPack = null) {
     storage.saveSettings(settings);
   }
   const inGame = () => screen instanceof Game || screen instanceof GameOver;
+
+  // ---- display (M3C): look, background, effects, reduced flashing, title branding --------------------
+  function readDisplay() {
+    const lookBefore = settings.look;
+    const int = (el, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(el.value)) || lo));
+    settings.look = lookSelect.value === 'redux' ? 'redux' : 'classic';
+    settings.background = ['subtle', 'dynamic'].includes(backgroundSelect.value) ? backgroundSelect.value : 'black';
+    settings.glow = int(glowRange, 0, 100);
+    settings.thickness = int(thicknessRange, 50, 300);
+    settings.particles = int(particlesRange, 0, 100);
+    settings.trails = int(trailsRange, 0, 60);
+    settings.reduceFlashing = ['on', 'off'].includes(reduceFlashSelect.value) ? reduceFlashSelect.value : 'auto';
+    settings.titleTreatment = ['rule', 'outline', 'segment'].includes(titleSelect.value) ? titleSelect.value : 'classic';
+    display.configure(settings);
+    if (brand.kind !== settings.titleTreatment) brand = new TitleBrand(settings.titleTreatment);
+    for (const el of [glowRange, thicknessRange, particlesRange, trailsRange]) el.disabled = settings.look !== 'redux';
+    if (lookBefore !== settings.look) resize();
+  }
 
   // ---- sound ----------------------------------------------------------------------------------
   function showAudioState() {
@@ -120,13 +156,17 @@ export function startApp(data, win = window, soundPack = null) {
 
   // ---- drawing --------------------------------------------------------------------------------
   function resize() {
-    const dpr = win.devicePixelRatio || 1, r = canvas.getBoundingClientRect();
+    // Redux draws more per line, so it caps the backing store: at most 2x the CSS size and about
+    // 8 million pixels. Classic keeps the full device resolution, as before.
+    const redux = settings.look === 'redux', r = canvas.getBoundingClientRect();
+    let dpr = win.devicePixelRatio || 1;
+    if (redux) dpr = Math.min(dpr, 2, Math.sqrt(8.3e6 / Math.max(1, r.width * r.height)));
     const w = Math.max(320, Math.round(r.width * dpr)), h = Math.max(240, Math.round(r.height * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     draw();
   }
-  function draw() {
-    if (screen) render(ctx, screen);
+  function draw(advanced = false) {
+    if (screen) display.draw(ctx, screen, { overlay: screen instanceof TitleSequence ? brand.lines : null, advanced });
     else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
   }
 
@@ -224,6 +264,7 @@ export function startApp(data, win = window, soundPack = null) {
   function stepScreen() {
     const stepped = screen, ticks = screen.stepTicks();
     const result = stepOne();
+    if (stepped instanceof TitleSequence) brand.step(stepped.demo ? null : stepped);
     audio.handle(stepped.sounds, audioClock);       // after the step; the game never sees this
     audioClock += ticks / 60.15;
     return result;
@@ -285,7 +326,7 @@ export function startApp(data, win = window, soundPack = null) {
         if (stepScreen() === 'stop') break;
       }
       if (steps >= MAX_STEPS_PER_FRAME) acc = 0;
-      if (steps) draw();
+      if (steps) draw(true);
     }
     win.requestAnimationFrame(frame);
   }
@@ -311,8 +352,10 @@ export function startApp(data, win = window, soundPack = null) {
     stepScreen();
     draw();
   });
-  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores, muted, loudSounds, audioMixing, soundSet]) control.addEventListener('change', readOptions);
+  for (const control of [modeSelect, sensSelect, reverseKeys, gameModeSelect, fuseScores, muted, loudSounds, audioMixing, soundSet, lookSelect, backgroundSelect, reduceFlashSelect, titleSelect]) control.addEventListener('change', readOptions);
   for (const control of [masterVolume, sfxVolume]) control.addEventListener('input', readOptions);
+  for (const control of [glowRange, thicknessRange, particlesRange, trailsRange]) control.addEventListener('input', () => { readOptions(); draw(); });
+  if (motionQuery && motionQuery.addEventListener) motionQuery.addEventListener('change', (e) => { display.prefersReducedMotion = e.matches; draw(); });
   for (const id of SOUND_IDS) {
     if (UNREACHED.includes(id)) continue;
     const o = doc.createElement('option');
@@ -391,7 +434,8 @@ export function startApp(data, win = window, soundPack = null) {
     get captureFailed() { return captureFailed; },
     get highestLastLevel() { return highestLastLevel; },
     get audioClock() { return audioClock; },
-    records, settings, review, input, pause, audio, storageProblems: storage.problems,
+    get brand() { return brand; },
+    records, settings, review, input, pause, audio, display, storageProblems: storage.problems,
   };
 
   settingsToForm();
