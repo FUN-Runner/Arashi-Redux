@@ -39,3 +39,12 @@ Build deterministic extraction and compare generated JSON to committed inventory
 
 ## Owner licensing decision (supersedes earlier independent-only preference)
 GPLv2-compatible code and appropriately licensed media reuse are encouraged. ArashiJS is a priority implementation and audio candidate; see docs/LICENSING.md. No new third-party files have been imported yet.
+
+## M0 validation result (2026-12-14) — see docs/M0_VALIDATION.md
+Local validation is complete. Status changes to the matrix above:
+- Geometry: extraction reproduced byte-for-byte under Node; 1,512 assertions pass; lab exercised in Chrome 150 and Firefox 148. Data confirmed identical to the shipped 1.1.1 application (all SPCE, CLOT, GNRL, TEXT 2128; TEXT 2129 differs only in a comment). No longer candidate data.
+- Level sequence / configuration: active script is TEXT 2128 + TEXT 2129; evaluation rules traced; one NaN case recorded as uncertain.
+- Timing: one game update per 3 system ticks (20.05 Hz) confirmed from `VAStep`.
+- Scoring, input defaults, superzap rules: traced from source; implemented and tested in M1.
+- Audio: format decoded and verified; no audio imported; provenance gap recorded.
+- Visual reference: still pending. No footage or emulator comparison has been made, and code parity between the 1.1d2 source and the shipped binary is not established.
