@@ -14,6 +14,10 @@ export const RECORDS_KEY = 'arashi-redux.records.v1';
 // Arcade progress and statistics (M4A): a key of their own, so older builds sharing the score tables
 // never overwrite them.
 export const PROGRESS_KEY = 'arashi-redux.progress.v1';
+// Suspended runs (M4B): one key per mode, apart from everything else, so writing or removing one never
+// touches the settings, the score tables, the original saved games or the progress.
+export const SUSPEND_KEY_PREFIX = 'arashi-redux.suspend.v1.';
+export const suspendKey = (mode) => SUSPEND_KEY_PREFIX + mode;
 
 function read(store, key) {
   try {
@@ -84,6 +88,59 @@ export class Storage {
   updateProgress(change, current, lastStored = true) {
     const progress = change(lastStored ? this.loadProgress() : current);
     return { progress, stored: this.saveProgress(progress) };
+  }
+
+  // Suspended runs. load: { value (parsed or null), unreadable (true if the text is not JSON) }; the
+  // text is never moved or changed here: a run that cannot be resumed stays until the player discards
+  // or replaces it.
+  loadSuspended(mode) {
+    let text = null;
+    try { text = this.store.getItem(suspendKey(mode)); } catch { return { value: null, unavailable: true }; }
+    if (text === null) return { value: null, text };
+    try { return { value: JSON.parse(text), text }; } catch { return { value: null, unreadable: true, text }; }
+  }
+  // Commits report what is actually known afterwards (M4B review):
+  //   stored       written and read back exactly
+  //   refused      the write was refused and the previous text is confirmed in place
+  //   rolled-back  the write went through but could not be confirmed; the previous text was put back
+  //                and that is confirmed
+  //   uncertain    neither could be confirmed: the slot may hold the new text, the old one, or nothing
+  // previous: the text expected in the slot before the write (null for none).
+  saveSuspended(mode, record, previous = null) {
+    const key = suspendKey(mode), text = JSON.stringify(record);
+    try { this.store.setItem(key, text); } catch {
+      // A refused setItem leaves the old value (Web Storage); confirm it rather than assume it.
+      const now = this.readSlot(key);
+      return now.ok && now.text === previous ? { state: 'refused' } : { state: 'uncertain' };
+    }
+    const back = this.readSlot(key);
+    if (back.ok && back.text === text) return { state: 'stored', text };
+    return this.putBack(key, previous) ? { state: 'rolled-back' } : { state: 'uncertain' };
+  }
+  //   removed      gone, confirmed
+  //   changed      the slot no longer held the expected text, so nothing was done
+  //   kept         the removal did not happen; the text is confirmed still there
+  //   unavailable  the slot could not be read, so nothing was done
+  //   uncertain    the removal was attempted but its result could not be confirmed
+  removeSuspended(mode, expectText) {
+    const key = suspendKey(mode), cur = this.readSlot(key);
+    if (!cur.ok) return { state: 'unavailable' };
+    if (cur.text !== expectText) return { state: 'changed' };
+    try { this.store.removeItem(key); } catch { /* checked below */ }
+    const now = this.readSlot(key);
+    if (now.ok && now.text === null) return { state: 'removed' };
+    if (now.ok && now.text === expectText) return { state: 'kept' };
+    return { state: 'uncertain' };
+  }
+  // Put a slot back to text (or empty it for null) and confirm. Used to undo an unconfirmed commit.
+  putBack(key, text) {
+    try { if (text === null) this.store.removeItem(key); else this.store.setItem(key, text); } catch { /* checked below */ }
+    const now = this.readSlot(key);
+    return now.ok && now.text === text;
+  }
+  restoreSuspended(mode, text) { return this.putBack(suspendKey(mode), text); }
+  readSlot(key) {
+    try { return { ok: true, text: this.store.getItem(key) }; } catch { return { ok: false, text: undefined }; }
   }
 
   keepCorrupt(key, text) {

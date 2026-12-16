@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — Classic (M4A review build)</title>
+<title>Arashi Redux — Classic (M4B review build)</title>
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -11,9 +11,30 @@ html,body{height:100%;margin:0;background:#000;color:var(--ink);font:15px/1.45 u
 body{display:flex;flex-direction:column;align-items:center}
 #stage{position:relative;width:min(100vw,calc((100vh - 4.5rem) * 4 / 3));aspect-ratio:4/3;max-height:calc(100vh - 4.5rem)}
 canvas{display:block;width:100%;height:100%;background:#000;outline:none;touch-action:none;cursor:crosshair}
-#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.72);padding:1rem;overflow:auto}
+#overlay{position:fixed;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.72);padding:1rem;overflow:auto}
 #overlay[hidden]{display:none}
-#panel{max-width:34rem;width:100%;background:var(--panel);border:1px solid var(--edge);padding:1.25rem 1.5rem;max-height:100%;overflow:auto}
+/* The options window uses the whole browser window, its sections in as many columns as fit (each at least 22rem), so it needs no scrolling where the screen allows. */
+#panel{width:100%;background:var(--panel);border:1px solid var(--edge);padding:1.1rem 1.4rem;max-height:100%;overflow:auto;box-sizing:border-box}
+#panel-columns{columns:18rem auto;column-gap:1.25rem}
+#panel .row{margin:.3rem 0;gap:.4rem .9rem}
+#panel fieldset{margin:0 0 .5rem;padding:.25rem .65rem .4rem}
+#panel p{margin:.35rem 0}
+#panel button,#panel select{padding:.3rem .55rem}
+#how-to-play{margin:0 0 .6rem}
+#panel-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 1.25rem}
+#panel-head h1{margin:0}
+#panel-head p{flex:1 1 24rem;margin:.2rem 0}
+@media (min-width:60rem){#overlay{padding:.5rem}#panel{padding:.8rem 1.2rem}}
+#panel label:has(>input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}
+#panel label>input[type=checkbox]{margin-top:.2rem}
+#panel table.keys{width:100%}
+#panel table.keys button{min-width:4.5rem;width:100%;padding:.25rem .4rem}
+#panel table.keys th,#panel table.keys td{padding:.1rem .3rem}
+#panel table.keys caption{text-align:left}
+#panel-columns fieldset{box-decoration-break:clone;-webkit-box-decoration-break:clone}
+#panel-columns .row,#panel-columns table,#panel-columns label,#panel-columns li,#panel-columns p,#panel-columns details,#panel-columns h2{break-inside:avoid}
+#panel-columns legend,#panel-columns h2{break-after:avoid}
+#panel-columns>:first-child{margin-top:0}
 h1{font-size:1.25rem;letter-spacing:.12em;text-transform:uppercase;margin:0 0 .5rem;color:var(--accent);font-weight:600}
 p{margin:.5rem 0;color:var(--dim)}
 .hint{font-size:.8rem}
@@ -31,7 +52,11 @@ legend{color:var(--ink);font-weight:600;padding:0 .3rem}
 table.keys{border-collapse:collapse;font-size:.85rem;margin:.4rem 0}
 table.keys th,table.keys td{padding:.15rem .5rem;text-align:left;color:var(--dim)}
 table.keys button{min-width:7rem}
+@media (max-width:30rem){#overlay{position:fixed;padding:.5rem}#panel{padding:1rem .8rem}table.keys{width:100%;table-layout:fixed}table.keys th{width:40%;overflow-wrap:anywhere}table.keys button{min-width:0;width:100%;padding:.4rem .3rem}}
 #info{color:var(--accent)}
+h2{font-size:.9rem;margin:.6rem 0 .2rem;color:var(--ink);font-weight:600}
+ul.slots{list-style:none;margin:.2rem 0;padding:0}
+ul.slots li{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;margin:.3rem 0;font-size:.85rem;color:var(--dim)}
 fieldset:disabled{opacity:.6}
 input[type=range]{width:7rem;accent-color:var(--accent)}
 #audio-state{font-size:.8rem;color:var(--dim)}
@@ -50,13 +75,22 @@ a{color:#8bd5ff}
   <canvas id="screen" width="640" height="480" tabindex="0" aria-label="Arashi playfield"></canvas>
   <div id="overlay">
     <div id="panel" role="dialog" aria-modal="true" aria-labelledby="panel-heading" aria-describedby="panel-text">
-      <h1 id="panel-heading">Arashi Redux</h1>
-      <p id="panel-text"></p>
+      <div id="panel-head"><h1 id="panel-heading">Arashi Redux</h1>
+      <p id="panel-text"></p></div>
       <div class="row"><button id="primary" type="button">Start</button>
         <button id="save-game" type="button" hidden>Save game</button>
+        <button id="suspend-run" type="button" hidden aria-describedby="suspend-reason">Suspend run</button>
         <button id="restart-game" type="button" hidden>Restart</button>
         <button id="end-game" type="button" hidden>End game</button></div>
+      <p id="suspend-reason" class="hint"></p>
+      <div class="row" id="confirm-row" role="group" aria-labelledby="confirm-text" hidden>
+        <span id="confirm-text"></span>
+        <button id="confirm-yes" type="button">Yes, reset</button>
+        <button id="confirm-no" type="button">Cancel</button>
+      </div>
       <p id="status" role="status"></p>
+      <div id="panel-columns">
+      <details id="how-to-play"><summary>How to play: moving, firing, menus, high score, volume, display</summary>
       <dl>
         <dt>Move</dt><dd>Mouse (captured on Start; or hold the left button and drag), wheel, keys or gamepad (stick or D-pad). "Right" turns clockwise, as in the original.</dd>
         <dt>Fire, superzapper, pause</dt><dd>See Controls below (defaults: Space / left button, E / right button, P / middle button). Escape always pauses. Holding fire repeats, as in the original.</dd>
@@ -65,6 +99,8 @@ a{color:#8bd5ff}
         <dt>Volume</dt><dd>- and + (as in the original), or the sound settings below.</dd>
         <dt>Display</dt><dd>Look: Classic is the original renderer; Redux adds glow, line weight, particles and optional trails. The background and the title are separate choices. "Original look" gives the exact 1.1.1 presentation. Reduce flashing never hides anything; it only changes how fast colours may change. It is not a guarantee for photosensitive players.</dd>
       </dl>
+      <p class="hint">Rotary control works like an arcade spinner: "clockwise" is leftward along the bottom of the field, where the ship starts. If left and right feel swapped, pick "left turns clockwise" (and tick Reverse for the keys) or use Directional.</p>
+      </details>
       <fieldset id="shell-options">
         <legend>Game</legend>
         <div class="row">
@@ -82,12 +118,10 @@ a{color:#8bd5ff}
           <button id="reset-progress" type="button">Reset Arcade progress…</button>
           <button id="reset-stats" type="button">Reset statistics…</button>
         </div>
-        <div class="row" id="confirm-row" hidden>
-          <span id="confirm-text"></span>
-          <button id="confirm-yes" type="button">Yes, reset</button>
-          <button id="confirm-no" type="button">Cancel</button>
-        </div>
         <p id="progress-text" class="hint"></p>
+        <h2 id="suspend-heading">Suspended runs</h2>
+        <ul id="suspend-list" class="slots" aria-labelledby="suspend-heading"></ul>
+        <p class="hint">Suspend run (pause menu) keeps the whole game, one per mode, to continue exactly where it was, once. Save game keeps only level, score and ships.</p>
       </fieldset>
       <fieldset id="control-options">
         <legend>Controls</legend>
@@ -100,7 +134,7 @@ a{color:#8bd5ff}
           <button id="restore-controls" type="button">Restore default controls</button>
         </div>
         <table id="key-table" class="keys">
-          <caption class="hint">Change: press the key you want (Escape cancels). A key can do one thing; taking it moves it here. Keys pressed with Ctrl, Alt / Option or Cmd are left to the browser, and those keys cannot be bound.</caption>
+          <caption class="hint">Change, then press a key (Escape cancels). One action per key; Ctrl, Alt / Option and Cmd stay with the browser.</caption>
           <thead><tr><th scope="col">Action</th><th scope="col">Key 1</th><th scope="col">Key 2</th></tr></thead>
           <tbody></tbody>
         </table>
@@ -199,7 +233,6 @@ a{color:#8bd5ff}
         <label>Sound check <select id="sound-check"></select></label> <button id="sound-play" type="button">Play</button>
         <span id="audio-state" role="status"></span>
       </fieldset>
-      <p class="hint">Rotary control works like an arcade spinner: "clockwise" is leftward along the bottom of the field, where the ship starts. If left and right feel swapped, pick "left turns clockwise" (and tick Reverse for the keys) or use Directional.</p>
       <details>
         <summary>Credits and licences</summary>
         <p>Arashi Redux is a browser port of the Macintosh game Arashi (Project STORM) by Juri Munkki with Mike Zimmerman, Chris Yaryan, Janne Frösén, Hannu Aronsson and Sampo Kellomäki. Field shapes, colour tables, explosion tables, the level script, the title and game-over logos, the title pages and messages, the sound effects, the default score tables, the demo recordings and the game rules come from the original source archive (<a href="https://github.com/pulkomandy/Arashi/tree/9478ac6a1786c46b23c122a8f414b0e552576f41">pulkomandy/Arashi at 9478ac6</a>), used under the MIT licence below.</p>
@@ -209,10 +242,11 @@ a{color:#8bd5ff}
         <details><summary>Original Arashi licence (MIT)</summary><pre>__MIT_LICENSE__</pre></details>
         <details><summary>GNU General Public License, version 2</summary><pre>__GPL_LICENSE__</pre></details>
       </details>
+      </div>
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span id="info" aria-live="off"></span><span>M4A review build · not the finished game</span></footer>
+<footer><span id="note"></span><span id="info" aria-live="off"></span><span>M4B review build · not the finished game</span></footer>
 <script>
 __SCRIPT__
 </script>
