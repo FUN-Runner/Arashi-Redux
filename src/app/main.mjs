@@ -18,7 +18,9 @@ import { ACTIONS, ACTION_LABELS, MOUSE_ACTIONS, PAD_ACTIONS, PAD_BUTTON_NAMES, p
 import { GamepadInput } from './gamepad.mjs';
 import { keyRoute, padRoute } from './routing.mjs';
 import { InputState, packInput, MOUSE_MODES } from './input.mjs';
-import { Storage, MemoryStore } from './storage.mjs';
+import { Storage, MemoryStore, SUSPEND_KEY_PREFIX } from './storage.mjs';
+import { SUSPEND_MODES, suspendBlock, makeRecord, checkRecord, describeRecord, fingerprint, stateHash, sealRecord } from '../shell/suspend.mjs';
+import { slotLock, suspendToSlot, resumeFromSlot, discardFromSlot } from './suspendops.mjs';
 import { AudioEngine } from '../audio/engine.mjs';
 import { SOUND_IDS, UNREACHED } from '../audio/sounds.mjs';
 import { originalSounds } from '../audio/originals.mjs';
@@ -35,6 +37,7 @@ export function startApp(data, win = window, soundPack = null) {
   const note = $('note'), modeSelect = $('mouse-mode'), sensSelect = $('sensitivity'), reverseKeys = $('reverse-keys');
   const gameModeSelect = $('game-mode'), fuseScores = $('fuse-scores'), saveButton = $('save-game'), endButton = $('end-game');
   const shellOptions = $('shell-options'), status = $('status'), restartButton = $('restart-game'), info = $('info');
+  const suspendButton = $('suspend-run'), suspendReasonText = $('suspend-reason'), suspendList = $('suspend-list');
   const progressionSelect = $('progression'), presetSelect = $('control-preset'), wheelBox = $('wheel'), reverseWheelBox = $('reverse-wheel'), autofireSelect = $('autofire');
   const padEnabled = $('pad-enabled'), padDeadZone = $('pad-dead-zone'), padStatus = $('pad-status'), controlsStatus = $('controls-status');
   const hudInfoBox = $('hud-info'), autoResumeBox = $('auto-resume'), progressText = $('progress-text');
@@ -47,7 +50,8 @@ export function startApp(data, win = window, soundPack = null) {
   const review = params.has('level') || params.has('seed') ? { level: Math.max(1, Math.trunc(Number(params.get('level')) || 1)), seed: params.has('seed') ? Number(params.get('seed')) : null } : null;
 
   let store;
-  try { store = win.localStorage; store.getItem('arashi-redux.probe'); } catch { store = new MemoryStore(); }
+  let persistent = true;                          // false: nothing outlives the page (no localStorage)
+  try { store = win.localStorage; store.getItem('arashi-redux.probe'); } catch { store = new MemoryStore(); persistent = false; }
   const storage = new Storage(store, data);
   const settings = storage.loadSettings();
   const records = storage.loadRecords();
@@ -111,6 +115,8 @@ export function startApp(data, win = window, soundPack = null) {
     soundSet.querySelector('option[value=original]').disabled = !originals;
   }
   function readOptions() {
+    // A suspend check or a restore is running: the paused run and the settings must not change.
+    if (suspendBusy) { settingsToForm(); return; }
     settings.mouseMode = modeSelect.value;
     settings.sensitivity = Number(sensSelect.value);
     settings.reverseKeys = reverseKeys.checked;
@@ -181,7 +187,7 @@ export function startApp(data, win = window, soundPack = null) {
         b.textContent = capturing && capturing.action === a && capturing.slot === slot ? 'Press a key…' : code ? keyLabel(code) : '(none)';
         b.setAttribute('aria-label', `${ACTION_LABELS[a]}, key ${slot + 1}: ${code ? keyLabel(code) : 'none'}. Change`);
         b.dataset.action = a; b.dataset.slot = String(slot);
-        b.addEventListener('click', () => { capturing = { action: a, slot }; controlsStatus.textContent = `Press the key for ${ACTION_LABELS[a]} (Escape cancels, Backspace clears).`; showKeys(); body.querySelector(`button[data-action="${a}"][data-slot="${slot}"]`).focus(); });
+        b.addEventListener('click', () => { if (suspendBusy) return; capturing = { action: a, slot }; controlsStatus.textContent = `Press the key for ${ACTION_LABELS[a]} (Escape cancels, Backspace clears).`; showKeys(); body.querySelector(`button[data-action="${a}"][data-slot="${slot}"]`).focus(); });
         td.appendChild(b);
         tr.appendChild(td);
       }
@@ -210,6 +216,7 @@ export function startApp(data, win = window, soundPack = null) {
     if (again) again.focus();
   }
   function applyControlPreset(name) {
+    if (suspendBusy) { settingsToForm(); return; }
     if (name === 'custom') return;
     const b = presetBindings(name);
     settings.controlPreset = name;
@@ -219,6 +226,7 @@ export function startApp(data, win = window, soundPack = null) {
     readOptions();
   }
   function restoreControls() {
+    if (suspendBusy) return;
     const d = controlDefaults();
     Object.assign(settings, { controlPreset: d.controlPreset, keys: d.keys, mouseButtons: d.mouseButtons, wheel: d.wheel, reverseWheel: d.reverseWheel, pad: d.pad, autofire: d.autofire, reverseKeys: false, mouseMode: 'right-clockwise', sensitivity: 4 });
     settingsToForm();
@@ -298,13 +306,189 @@ export function startApp(data, win = window, soundPack = null) {
     if (!updateProgress((p) => checkpointArcade(p, completed))) status.textContent = 'Progress could not be stored in this browser; it is kept until the page closes.';
   }
   let confirmAction = null;
-  function askConfirm(textValue, action) {
+  function askConfirm(textValue, action, yesLabel = 'Yes, reset') {
+    if (suspendBusy) return;
     confirmAction = action;
     $('confirm-text').textContent = textValue;
+    $('confirm-yes').textContent = yesLabel;
     $('confirm-row').hidden = false;
     $('confirm-no').focus();
   }
   function closeConfirm() { confirmAction = null; $('confirm-row').hidden = true; }
+
+  // ---- suspended runs (M4B) ---------------------------------------------------------------------------
+  // Suspend run (pause menu) stores the whole run (src/shell/suspend.mjs) and goes back to the options;
+  // Resume suspended run (options, Game) rebuilds it, checks it, takes it out of storage and shows it
+  // paused; Discard removes it. Separate from Save game. Every slot change goes through one lock and
+  // acts only on the record the player was shown (suspendops.mjs). While a check or a restore runs, the
+  // panel is frozen (inert): nothing can change the paused run, the settings or the slots meanwhile.
+  let suspendBusy = false, dataHashValue = null;
+  const dataHash = () => (dataHashValue ??= fingerprint(JSON.stringify(data)));
+  const newRunId = () => 'r' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 2176782336).toString(36);
+  const modeLabel = (m) => (m === 'practice' ? 'Practice' : 'Arcade');
+  const tick = () => new Promise((r) => win.setTimeout(r, 0));
+  const slotLockFn = slotLock(win.navigator);
+  function suspendReason() { return suspendBlock({ game: screen instanceof Game ? screen : null, run, replay, review, persistent }); }
+  function showSuspendButton() {
+    const gamePause = paused && screen instanceof Game, why = gamePause ? suspendReason() : null;
+    suspendButton.hidden = !gamePause;
+    suspendButton.disabled = !!why || suspendBusy;
+    suspendReasonText.textContent = why ? 'Suspend run is not available: ' + why : '';
+  }
+  // Modal while busy: everything in the panel but the status line is inert (no clicks, keys or focus),
+  // a key capture in progress is cancelled, and the keyboard handler and readOptions ignore input.
+  const busyParts = () => [$('panel-columns'), primary.parentElement, $('confirm-row')];
+  function setBusy(b, what = '') {
+    suspendBusy = b;
+    if (b) {
+      closeConfirm();
+      if (capturing) { capturing = null; showKeys(); controlsStatus.textContent = 'Not changed.'; }
+      if (doc.activeElement && doc.activeElement !== doc.body) doc.activeElement.blur();
+      status.textContent = what;
+    }
+    for (const el of busyParts()) el.inert = b;
+    overlay.setAttribute('aria-busy', b ? 'true' : 'false');
+    for (const el of [primary, saveButton, endButton, restartButton, suspendButton, ...suspendList.querySelectorAll('button')]) el.disabled = b;
+    if (!b) {
+      if (paused && screen instanceof Game) saveButton.disabled = !(screen.phase === 'play' && !review);
+      showSuspendButton();
+    }
+  }
+  const focusOn = (el) => { if (el && !el.disabled && el.isConnected) el.focus(); else primary.focus(); };
+  // The list in the options: one line per mode with a stored run, with Resume and Discard; each acts on
+  // the exact text shown here.
+  function showSuspended() {
+    suspendList.textContent = '';
+    for (const m of SUSPEND_MODES) {
+      const got = storage.loadSuspended(m);
+      if (got.text === null || got.text === undefined) continue;
+      const chk = got.unreadable ? { problem: 'The suspended run is unreadable.' } : checkRecord(got.value, m, dataHash());
+      const li = doc.createElement('li'), span = doc.createElement('span');
+      span.textContent = chk.record ? describeRecord(chk.record) : `${modeLabel(m)}: ${chk.problem}`;
+      li.appendChild(span);
+      const resumeB = doc.createElement('button'), discardB = doc.createElement('button');
+      resumeB.type = discardB.type = 'button';
+      resumeB.id = 'resume-' + m; discardB.id = 'discard-' + m;
+      resumeB.textContent = 'Resume suspended run';
+      resumeB.setAttribute('aria-label', `Resume the suspended ${modeLabel(m)} run`);
+      resumeB.disabled = !chk.record || !!review || suspendBusy;
+      discardB.textContent = 'Discard…';
+      discardB.setAttribute('aria-label', `Discard the suspended ${modeLabel(m)} run`);
+      discardB.disabled = !!review || suspendBusy;       // review links never change real slots
+      if (review) resumeB.title = discardB.title = 'Review starts never resume or change a counted run.';
+      const shown = got.text;
+      resumeB.addEventListener('click', () => resumeSuspended(m, shown));
+      discardB.addEventListener('click', () => askConfirm(`Discard the suspended ${modeLabel(m)} run? It cannot be brought back.`, () => discardSuspended(m, shown), 'Yes, discard'));
+      li.append(resumeB, discardB);
+      suspendList.appendChild(li);
+    }
+    if (!suspendList.children.length) { const li = doc.createElement('li'); li.textContent = 'None.'; suspendList.appendChild(li); }
+  }
+  function requestSuspend() {
+    if (suspendBusy || !paused || !(screen instanceof Game)) return;
+    const why = suspendReason();
+    if (why) { status.textContent = why; return; }
+    const m = run.restart ? 'practice' : 'arcade', old = storage.loadSuspended(m);
+    if (old.unavailable) { status.textContent = 'Storage could not be read; nothing was stored. The game is still paused.'; return; }
+    const same = old.value && old.value.id === run.id;           // this run, suspended before: replaced without asking
+    if (old.text !== null && !same) {
+      const chk = old.unreadable ? null : checkRecord(old.value, m, dataHash());
+      const what = chk && chk.record ? describeRecord(chk.record) : 'one that cannot be resumed';
+      askConfirm(`Replace the suspended ${modeLabel(m)} run (${what})? It cannot be brought back.`, () => doSuspend(m, old.text), 'Yes, replace');
+    } else doSuspend(m, old.text);
+  }
+  // Leave the game for the options without ending the run (no statistics, no score).
+  function leaveRun(title, body, note) {
+    if (doc.pointerLockElement === canvas) doc.exitPointerLock();
+    run = null; replay = null; screen = null; paused = false; pausedBy = null; mode = 'panel';
+    input.clear(); gamepad.clear(); acc = 0; last = null; dragging = false;
+    info.textContent = '';
+    showPanel(title, body, 'Start');
+    status.textContent = note;
+    showSuspended(); describe(); draw();
+  }
+  async function doSuspend(m, expectText) {
+    if (suspendBusy || !paused || !(screen instanceof Game) || suspendReason()) return;
+    setBusy(true, 'Checking the run…');
+    const record = makeRecord({ id: run.id, game: screen, run, replay, dataHash: dataHash(), now: new Date().toISOString() });
+    let r;
+    try {
+      r = await suspendToSlot({ storage, lock: slotLockFn, data, dataHash: dataHash(), mode: m, record, expectText, tick,
+        progress: (f) => { status.textContent = `Checking the run… ${Math.floor(100 * f)}%`; } });
+    } catch (e) { r = { state: 'unverified', problem: String(e && e.message || e) }; }
+    setBusy(false);
+    const still = 'The game is still paused.';
+    if (r.state === 'stored') { leaveRun('Arashi Redux', `Run suspended: ${describeRecord(record)}. Continue it later with "Resume suspended run" under Game.`, 'Run suspended and stored.'); return; }
+    if (r.state === 'uncertain') {
+      // The slot may now hold this run. Keeping it playable here could make two copies, so it closes.
+      leaveRun('Arashi Redux', 'This browser did not confirm whether the run was stored. So that one run can never be played twice, it was closed here. If the browser kept it, it is listed under Suspended runs.', 'Suspend not confirmed: the run was closed.');
+      return;
+    }
+    status.textContent = r.state === 'refused' ? `The run could not be suspended: this browser refused to store it (it may be full). The stored runs are unchanged. ${still}`
+      : r.state === 'rolled-back' ? `The run could not be suspended: the browser did not confirm the write, so it was undone. The stored runs are unchanged. ${still}`
+        : r.state === 'changed' ? `Another tab changed the suspended ${modeLabel(m)} run since you chose; nothing was stored. ${still}`
+          : r.state === 'unavailable' ? `Storage could not be read; nothing was stored. ${still}`
+            : `The run could not be suspended: ${r.problem}. Nothing was stored. ${still}`;
+    focusOn(suspendButton);
+  }
+  async function resumeSuspended(m, shown) {
+    if (suspendBusy || screen || review) return;
+    setBusy(true, 'Restoring the run…');
+    let r;
+    try {
+      r = await resumeFromSlot({ storage, lock: slotLockFn, data, dataHash: dataHash(), mode: m, presentedText: shown, tick,
+        progress: (f) => { status.textContent = `Restoring the run… ${Math.floor(100 * f)}%`; } });
+    } catch (e) { r = { state: 'invalid', problem: `It could not be restored (${String(e && e.message || e)}).` }; }
+    setBusy(false);
+    if (r.state === 'resumed') { enterRestored(r); return; }
+    const L = modeLabel(m);
+    status.textContent = r.state === 'none' ? `There is no suspended ${L} run any more (it may have been resumed or discarded in another tab).`
+      : r.state === 'changed' ? `The suspended ${L} run changed since this list was shown (another tab?); nothing was resumed. The list is updated.`
+        : r.state === 'invalid' ? `${r.problem} It was kept; discard it to clear it.`
+          : r.state === 'mismatch' ? 'The suspended run could not be restored exactly (it is damaged, or was made by a different build). It was kept.'
+            : r.state === 'kept' ? 'The suspended run could not be taken out of storage, so it was not resumed (a run is resumed only once). It is still stored.'
+              : r.state === 'uncertain' ? 'This browser did not confirm whether the run was taken out of storage, so it was not resumed (so that it can never be played twice). If it is still stored, it is listed below.'
+                : 'Storage could not be read; nothing was resumed.';
+    showSuspended();
+    focusOn($('resume-' + m));
+  }
+  async function discardSuspended(m, shown) {
+    if (suspendBusy || review) return;
+    setBusy(true, 'Discarding…');
+    let r;
+    try { r = await discardFromSlot({ storage, lock: slotLockFn, mode: m, presentedText: shown }); } catch { r = { state: 'uncertain' }; }
+    setBusy(false);
+    const L = modeLabel(m);
+    status.textContent = r.state === 'removed' ? `Suspended ${L} run discarded.`
+      : r.state === 'none' ? `There is no suspended ${L} run any more (another tab resumed or discarded it).`
+        : r.state === 'changed' ? `The suspended ${L} run changed since this list was shown; nothing was discarded. The list is updated.`
+          : r.state === 'kept' ? 'It could not be removed; it is still stored.'
+            : r.state === 'uncertain' ? 'This browser did not confirm whether it was discarded. The list shows what it now holds.'
+              : 'Storage could not be read; nothing was discarded.';
+    showSuspended();
+    focusOn($('discard-' + m));
+  }
+  // The rebuilt game, paused, with nothing held and no time owed; Resume continues it.
+  function enterRestored({ record, steps, game }) {
+    const restart = record.start.restart;
+    if (settings.restart !== restart) { settings.restart = restart; gameModeSelect.value = String(restart); storage.saveSettings(settings); }
+    screen = game; mode = 'run';
+    replay = { seed: record.start.seed, startLevel: record.start.startLevel, saved: record.start.saved, restart, options: { ...record.start.options },
+      optionChanges: record.optionChanges.map((c) => ({ step: c.step, options: { ...c.options } })), steps, assists: { ...record.assists }, scoreTable: record.start.scoreTable, resumedFrom: record.id };
+    run = { id: record.id, startLevel: record.run.startLevel, level: record.run.level, saved: record.run.saved, restart, steps: steps.length, assisted: record.run.assisted, ended: false, resumed: true };
+    // From here the player's current mouse settings apply, recorded like any change made during a game.
+    const o = game.options;
+    if (o.absMove !== options.absMove || o.rotationType !== options.rotationType || o.sensitivity !== options.sensitivity) {
+      Object.assign(o, { absMove: options.absMove, rotationType: options.rotationType, sensitivity: options.sensitivity });
+      replay.optionChanges.push({ step: steps.length, options: { ...o } });
+    }
+    if (settings.autofire !== 'off') { run.assisted = true; replay.assists = { ...replay.assists, autofire: settings.autofire }; }
+    input.clear(); gamepad.clear(); acc = 0; last = null; dragging = false;
+    paused = true; pausedBy = 'restore';
+    audio.suspend();
+    showPanel('Paused', `Suspended run restored: ${describeRecord(record)}. It is no longer stored (suspend it again to keep it). Nothing moves until you select Resume.`, 'Resume');
+    describe(); draw(); showSuspended();
+  }
 
   // ---- display (M3C): look, background, effects, reduced flashing, title branding --------------------
   // A display setting the player changes is remembered as chosen (settings.explicit); the others keep
@@ -330,6 +514,7 @@ export function startApp(data, win = window, soundPack = null) {
   // Presets: the exact original presentation (chosen, so later default changes leave it alone), or
   // back to the current defaults for every display setting.
   function applyPreset(values, chosen) {
+    if (suspendBusy) return;
     Object.assign(settings, values);
     settings.explicit = chosen;
     settingsToForm();
@@ -372,6 +557,7 @@ export function startApp(data, win = window, soundPack = null) {
   }
 
   function resume() {
+    if (suspendBusy) return;                       // a suspend or a restore is being checked
     if (resumeTimer) { win.clearTimeout(resumeTimer); resumeTimer = null; }
     paused = false; pausedBy = null; overlay.hidden = true; input.clear(); gamepad.clear(); acc = 0; last = null;
     unlockAudio(); audio.resume(); canvas.focus(); capture(); describe();
@@ -395,6 +581,8 @@ export function startApp(data, win = window, soundPack = null) {
     restartButton.hidden = !gamePause;
     shellOptions.disabled = inGame();
     status.textContent = '';
+    closeConfirm();
+    showSuspendButton();
     overlay.hidden = false;
     primary.focus();
   }
@@ -431,8 +619,9 @@ export function startApp(data, win = window, soundPack = null) {
   function toGame(level, saved) {
     const seed = review && review.seed !== null ? review.seed : freshSeed();
     screen = new Game(data, { seed, startLevel: level, options: { ...options }, restart: settings.restart, scoreTable: records.scores[modeName()], savedGame: saved ? records.saved[modeName()] : null });
-    replay = { seed, startLevel: level, saved: saved ? { ...records.saved[modeName()] } : null, restart: settings.restart, options: { ...screen.options }, optionChanges: [], steps: [], assists: { autofire: settings.autofire } };
-    run = { startLevel: saved ? records.saved[modeName()].lvnum : level, level, saved, restart: settings.restart, steps: 0, assisted: settings.autofire !== 'off', ended: false };
+    replay = { seed, startLevel: level, saved: saved ? { ...records.saved[modeName()] } : null, restart: settings.restart, options: { ...screen.options }, optionChanges: [], steps: [], assists: { autofire: settings.autofire },
+      scoreTable: records.scores[modeName()].map((e) => ({ ...e })) };   // the table this game was given (it shows the score to beat)
+    run = { id: newRunId(), startLevel: saved ? records.saved[modeName()].lvnum : level, level, saved, restart: settings.restart, steps: 0, assisted: settings.autofire !== 'off', ended: false };
     describe();
   }
   function toGameOver(game) {
@@ -574,6 +763,8 @@ export function startApp(data, win = window, soundPack = null) {
   });
   // Quick restart: the run ends (progress and statistics count it, as for End game) but its score is
   // not entered in the table; a new game starts the same way (same level, or the saved game again).
+  suspendButton.addEventListener('click', requestSuspend);
+  win.addEventListener('storage', (e) => { if (e.key === null || String(e.key).startsWith(SUSPEND_KEY_PREFIX)) { if (!suspendBusy) showSuspended(); } });
   restartButton.addEventListener('click', () => {
     if (!(screen instanceof Game) || !run) return;
     const again = { level: run.level, saved: run.saved };
@@ -608,8 +799,8 @@ export function startApp(data, win = window, soundPack = null) {
     status.textContent = updateProgress(resetStats) ? 'Statistics reset.' : 'Statistics reset for now, but could not be stored.';
     showProgress();
   }));
-  $('confirm-yes').addEventListener('click', () => { const a = confirmAction; closeConfirm(); if (a) a(); });
-  $('confirm-no').addEventListener('click', () => { closeConfirm(); status.textContent = 'Nothing was reset.'; });
+  $('confirm-yes').addEventListener('click', () => { if (suspendBusy) return; const a = confirmAction; closeConfirm(); if (a) a(); });
+  $('confirm-no').addEventListener('click', () => { closeConfirm(); status.textContent = 'Cancelled: nothing was changed.'; });
   for (const control of [masterVolume, sfxVolume]) control.addEventListener('input', readOptions);
   for (const control of [glowRange, thicknessRange, particlesRange, trailsRange]) control.addEventListener('input', () => { readOptions(); draw(); });
   if (motionQuery && motionQuery.addEventListener) motionQuery.addEventListener('change', (e) => { display.prefersReducedMotion = e.matches; draw(); });
@@ -658,6 +849,7 @@ export function startApp(data, win = window, soundPack = null) {
     const bound = actionForKey(settings.keys, e.code);
     const r = keyRoute({ code: e.code, key: e.key, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, repeat: e.repeat, inField },
       { capturing: !!capturing, resumePending: !!resumeTimer, screen: screenKind(), active, bound, reverseKeys: settings.reverseKeys });
+    if (suspendBusy && r.route !== 'browser') { e.preventDefault(); return; }   // modal while checking or restoring
     if (r.prevent) e.preventDefault();
     if (r.route === 'browser' || r.route === 'ignore') return;
     if (r.route === 'capture') { e.stopPropagation(); captureKey(e); return; }
@@ -695,6 +887,9 @@ export function startApp(data, win = window, soundPack = null) {
     get progress() { return progress; },
     get run() { return run; },
     get pausedBy() { return pausedBy; },
+    get suspendBusy() { return suspendBusy; },
+    stateHash: () => (screen instanceof Game ? stateHash(screen) : null),
+    sealSuspendRecord: sealRecord,                 // browser checks: re-seal a deliberately changed record
     gamepad,
     get audioClock() { return audioClock; },
     get brand() { return brand; },
@@ -705,6 +900,7 @@ export function startApp(data, win = window, soundPack = null) {
   readOptions();
   showAudioState();
   showProgress();
+  showSuspended();
   resize();
   showPanel('Arashi Redux', review
     ? `Review start: level ${review.level}${review.seed !== null ? ', seed ' + review.seed : ''}. Goes straight into the game; scores and progress are not recorded.`
