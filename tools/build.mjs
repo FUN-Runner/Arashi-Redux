@@ -2,8 +2,9 @@
 // Build the standalone pages from the ES modules in src/. No dependencies.
 //   dist/index.html        the game (src/app/main.mjs, page tools/page.html)
 //   dist/visual-lab.html   the M3C visual lab (src/lab/lab.mjs, page tools/lab.html)
-// Usage: node tools/build.mjs            write both
-//        node tools/build.mjs --check    exit 1 if either is not what the sources produce
+//   dist/m6a-lab.html      the M6A design lab, a prototype (src/lab/m6a.mjs, page tools/m6a-lab.html)
+// Usage: node tools/build.mjs            write every page
+//        node tools/build.mjs --check    exit 1 if any page is not what the sources produce
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const PAGES = {
   'dist/index.html': { entry: 'src/app/main.mjs', page: 'tools/page.html', title: 'Classic (M3C)', start: 'startApp(ARASHI_DATA, window, ARASHI_SOUNDS);', sounds: true },
   'dist/visual-lab.html': { entry: 'src/lab/lab.mjs', page: 'tools/lab.html', title: 'visual lab (M3C)', start: 'startLab(ARASHI_DATA, window);', sounds: false },
+  'dist/m6a-lab.html': { entry: 'src/lab/m6a.mjs', page: 'tools/m6a-lab.html', title: 'M6A reactive vector design lab (prototype for owner review)', start: 'startM6aLab(ARASHI_DATA, window);', sounds: false },
 };
 const IMPORT = /^import\s*\{[^}]*\}\s*from\s*'([^']+)';?[ \t]*$/gm;
 
