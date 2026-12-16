@@ -123,7 +123,7 @@ test('renderer: black background, field in the level colour, ship in yellow, har
 test('standalone build: dist/index.html is exactly what the sources produce', () => {
   const html = build();
   assert.equal(readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8'), html, 'run node tools/build.mjs');
-  assert.ok(!/<script[^>]+src=|<link[^>]+href=|@import|import\s*\(/.test(html), 'no external scripts, styles or imports');
+  assert.ok(!/<script[^>]+src=|<link[^>]+href=(?!"data:)|@import|import\s*\(/.test(html), 'no external scripts, styles or imports (the empty icon is a data: URL, M5)');
   const script = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
   assert.ok(!/^\s*(import|export)\b/m.test(script), 'modules are flattened');
   for (const part of ['src/core/script.mjs', 'src/core/rng.mjs', 'src/core/grid.mjs', 'src/core/level.mjs', 'src/core/game.mjs', 'src/render/segments.mjs', 'src/render/canvas.mjs', 'src/app/input.mjs', 'src/app/main.mjs']) {
