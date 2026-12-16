@@ -49,4 +49,8 @@
 ## M4B (suspended runs)
 - No new imports. Suspend and resume, the record format, the check values (64-bit FNV-1a, a public-domain algorithm, implemented here) and the settings window layout are new code for this project (GPL-2.0-only). Uses only browser storage and the Web Locks API.
 
+
+## M5 (release-readiness QA)
+- No new imports. Shell fixes and test scripts are new code for this project (GPL-2.0-only). The WebKit checks used Playwright 1.45.3 from a scratch folder; it is a test tool, not part of the project or the build. The provenance caveats above (original sound samples, resource version 1.1d2) are unchanged and not cleared.
+
 Update this register on each import. See docs/LICENSING.md.

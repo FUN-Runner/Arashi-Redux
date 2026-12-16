@@ -1,0 +1,190 @@
+// Release-readiness checks (M5, issue #20) in a real browser. Not part of `node --test`: it needs a
+// Playwright install, which is not a project dependency. Complements tests/browser-smoke.mjs with:
+//   - the environment the page gets from file:// and from http://127.0.0.1 (secure context, Web Locks,
+//     storage, inert, Web Audio, pointer lock);
+//   - the layout at desktop, tablet and phone-sized windows (how much the options window scrolls,
+//     whether anything is wider than the window, the playfield size);
+//   - suspended-run compatibility: a run suspended by the accepted M4B build (git 5befa58) is resumed by
+//     this build, to the same state;
+//   - optionally, the hosted preview (read only: it is loaded and compared, never changed).
+// Usage: NODE_PATH="$(npm root -g)" node tests/release-qa.mjs [chrome|firefox|webkit] [out-dir] [--hosted=URL]
+// It serves dist/ (and the M4B page, from git) on 127.0.0.1 on a free port; nothing leaves the machine
+// unless --hosted is given.
+import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+const require = createRequire(import.meta.url);
+let playwright;
+try { playwright = require('playwright'); } catch { console.error('Playwright not found. Install it globally and run with NODE_PATH="$(npm root -g)".'); process.exit(2); }
+const args = process.argv.slice(2), flags = args.filter((a) => a.startsWith('--')), plainArgs = args.filter((a) => !a.startsWith('--'));
+const engine = plainArgs[0] || 'chrome', outDir = plainArgs[1] || '';
+const hosted = (flags.find((f) => f.startsWith('--hosted=')) || '').slice(9);
+if (outDir) mkdirSync(outDir, { recursive: true });
+const root = fileURLToPath(new URL('..', import.meta.url));
+const M4B = '5befa584400f77e6cc7c412d704fc4c948cb3d25';
+const sha = (b) => createHash('sha256').update(b).digest('hex');
+
+// ---- a local server: dist/ as it is, and the M4B page from git ----
+const files = {
+  '/index.html': readFileSync(root + 'dist/index.html'),
+  '/visual-lab.html': readFileSync(root + 'dist/visual-lab.html'),
+  '/m4b-index.html': execFileSync('git', ['show', `${M4B}:dist/index.html`], { cwd: root, maxBuffer: 1 << 26 }),
+};
+const notFound = [];
+const server = createServer((req, res) => {
+  const body = files[new URL(req.url, 'http://x').pathname];
+  if (!body) { notFound.push({ url: req.url, from: String(req.headers.referer || '') }); res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(body);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const http = `http://127.0.0.1:${server.address().port}/`;
+const fileBase = 'file://' + (root + 'dist/').split('/').map(encodeURIComponent).join('/');
+
+// Safari and WebKit Tab only between fields and lists unless the system setting is on; Option+Tab
+// reaches every control.
+const TAB = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
+const browser = engine === 'chrome' ? await playwright.chromium.launch({ channel: 'chrome' }) : await playwright[engine].launch();
+const version = browser.version();
+const problems = [], results = [];
+let failed = 0;
+const record = (area, check, pass, detail = '') => { results.push({ area, check, result: pass === null ? 'info' : pass ? 'pass' : 'FAIL', detail }); if (pass === false) failed++; };
+async function open(url, vp = { width: 1280, height: 800 }, init = null) {
+  const ctx = await browser.newContext({ viewport: vp });
+  const page = await ctx.newPage();
+  if (init) await page.addInitScript(init);
+  page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes('willReadFrequently')) problems.push(`${url} ${m.type()}: ${m.text()}`); });
+  page.on('pageerror', (e) => problems.push(`${url} pageerror: ${e.message}`));
+  page.on('request', (r) => { const u = r.url(); if (!u.startsWith(http) && !u.startsWith('file://') && !(hosted && u.startsWith(hosted)) && !u.startsWith('data:')) problems.push('foreign request: ' + u); });
+  await page.goto(url);
+  await page.waitForFunction(() => !!window.__arashi);
+  return { ctx, page };
+}
+const envOf = (page) => page.evaluate(() => ({
+  secure: isSecureContext, locks: !!(navigator.locks && navigator.locks.request), inert: 'inert' in HTMLElement.prototype,
+  audio: !!(window.AudioContext || window.webkitAudioContext), pointerLock: !!HTMLCanvasElement.prototype.requestPointerLock,
+  storage: (() => { try { localStorage.setItem('arashi-redux.qa', '1'); localStorage.removeItem('arashi-redux.qa'); return true; } catch { return false; } })(),
+  gamepadApi: typeof navigator.getGamepads === 'function',
+}));
+
+// ---- 1. environment, file:// and http:// ----
+for (const [where, url] of [['file://', fileBase + 'index.html'], ['http://127.0.0.1', http + 'index.html']]) {
+  const { ctx, page } = await open(url);
+  const e = await envOf(page);
+  record('environment', `${where}: storage, Web Locks, inert, Web Audio, pointer lock, Gamepad API`, e.storage && e.inert && e.audio, JSON.stringify(e));
+  record('environment', `${where}: Suspend run can use Web Locks`, null, e.locks ? 'Web Locks available' : 'no Web Locks: in-page queue only (documented limitation)');
+  await ctx.close();
+}
+
+// ---- 2. layout ----
+const SIZES = [[1920, 1080, 'desktop'], [1440, 900, 'laptop'], [1366, 768, 'small laptop'], [1280, 800, 'small laptop'], [1024, 768, 'tablet landscape'],
+  [768, 1024, 'tablet portrait'], [390, 844, 'phone portrait'], [844, 390, 'phone landscape'], [360, 640, 'small phone']];
+for (const [w, h, kind] of SIZES) {
+  const { ctx, page } = await open(http + 'index.html', { width: w, height: h });
+  const m = await page.evaluate(() => {
+    const p = document.getElementById('panel'), pr = document.getElementById('primary').getBoundingClientRect();
+    const wide = [...p.querySelectorAll('select, button, input, label, table, li')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1); }).length;
+    return { scroll: p.scrollHeight - p.clientHeight, hScroll: document.documentElement.scrollWidth - innerWidth, wide, startShown: pr.top >= 0 && pr.bottom <= innerHeight };
+  });
+  await page.evaluate(() => document.getElementById('primary').click());
+  await page.waitForTimeout(300);
+  const c = await page.evaluate(() => { const r = document.getElementById('screen').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), inView: r.bottom <= innerHeight + 1 && r.right <= innerWidth + 1 }; });
+  if (outDir) await page.screenshot({ path: `${outDir}/${engine}-play-${w}x${h}.png` });
+  await page.evaluate(() => window.__arashi.pause('QA', 'user'));
+  if (outDir) await page.screenshot({ path: `${outDir}/${engine}-panel-${w}x${h}.png` });
+  record('layout', `${w}×${h} (${kind}): nothing wider than the window, Start visible, playfield in view`, m.hScroll <= 0 && m.wide === 0 && m.startShown && c.inView,
+    `options window scrolls ${m.scroll} px; playfield ${c.w}×${c.h}`);
+  await ctx.close();
+}
+
+// ---- 3. keyboard: the options window keeps focus ----
+{
+  const { ctx, page } = await open(http + 'index.html', { width: 1440, height: 900 });
+  const out = [];
+  await page.focus('#primary');
+  for (let i = 0; i < 151; i++) {
+    await page.keyboard.press(i === 0 ? 'Shift+' + TAB : TAB);
+    out.push(await page.evaluate(() => { const e = document.activeElement; return document.getElementById('panel').contains(e) ? null : (e && (e.id || e.tagName)) || 'none'; }));
+  }
+  const escaped = [...new Set(out.filter(Boolean))];
+  record('keyboard', `Shift+${TAB} from Start, then ${TAB} ×150: focus never reaches the playfield behind the options window`, !escaped.includes('screen'), escaped.length ? 'outside: ' + escaped.join(', ') : 'never left the window');
+  const focusRing = await page.evaluate(() => { const b = document.getElementById('primary'); b.focus(); return getComputedStyle(b).outlineStyle; });
+  record('keyboard', 'visible focus outline on buttons', null, 'outline: ' + focusRing + ' (focus-visible style 2px #8bd5ff in the page CSS)');
+  await ctx.close();
+}
+
+// ---- 4. suspended runs: M4B (5befa58) record resumed by this build ----
+{
+  const { ctx, page } = await open(http + 'm4b-index.html');
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('arashi-redux.')) localStorage.removeItem(k); });
+  await page.reload();
+  await page.waitForFunction(() => !!window.__arashi);
+  await page.evaluate(() => document.getElementById('primary').click());
+  await page.waitForFunction(() => window.__arashi.mode === 'TitleSequence');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => window.__arashi.mode === 'LevelSelect');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => window.__arashi.game && window.__arashi.game.phase === 'play', null, { timeout: 30000 });
+  await page.keyboard.down('ArrowLeft'); await page.keyboard.down('Space');
+  await page.waitForTimeout(1500);
+  await page.keyboard.up('ArrowLeft'); await page.keyboard.up('Space');
+  await page.keyboard.press('KeyP');
+  const before = await page.evaluate(() => ({ hash: window.__arashi.stateHash(), steps: window.__arashi.replay.steps.length, level: window.__arashi.game.level.lvNumber }));
+  await page.evaluate(() => document.getElementById('suspend-run').click());
+  await page.waitForFunction(() => !window.__arashi.suspendBusy && window.__arashi.screen === null, null, { timeout: 30000 });
+  const stored = await page.evaluate(() => localStorage.getItem('arashi-redux.suspend.v1.arcade'));
+  await ctx.close();
+  // Same origin, same profile? Each context is a fresh profile, so carry the record over by hand.
+  const { ctx: ctx2, page: p2 } = await open(http + 'index.html');
+  await p2.evaluate((t) => localStorage.setItem('arashi-redux.suspend.v1.arcade', t), stored);
+  await p2.reload();
+  await p2.waitForFunction(() => !!window.__arashi);
+  const listed = await p2.evaluate(() => ({ text: document.getElementById('suspend-list').textContent, can: !document.getElementById('resume-arcade').disabled }));
+  await p2.evaluate(() => document.getElementById('resume-arcade').click());
+  await p2.waitForFunction(() => !window.__arashi.suspendBusy && window.__arashi.mode === 'paused', null, { timeout: 30000 });
+  const after = await p2.evaluate(() => ({ hash: window.__arashi.stateHash(), steps: window.__arashi.replay.steps.length, level: window.__arashi.game.level.lvNumber, slot: localStorage.getItem('arashi-redux.suspend.v1.arcade') }));
+  record('suspend', 'a run suspended by the accepted M4B build (5befa58) is listed and resumes in this build to the same state', !!stored && listed.can && after.hash === before.hash && after.steps === before.steps && after.slot === null,
+    `level ${before.level}, ${before.steps} steps, state ${before.hash} → ${after.hash}`);
+  await ctx2.close();
+}
+
+// ---- 5. hosted preview (read only) ----
+if (hosted) {
+  const page0 = await (await browser.newContext()).newPage();
+  const resp = await page0.goto(hosted);
+  const body = await resp.body();
+  record('hosted', `${hosted}: served page`, resp.status() === 200, `HTTP ${resp.status()}, SHA-256 ${sha(body)}`);
+  await page0.context().close();
+  const { ctx, page } = await open(hosted);
+  const e = await envOf(page);
+  record('hosted', 'environment on the hosted preview', e.secure && e.locks && e.storage && e.inert, JSON.stringify(e));
+  await page.evaluate(() => document.getElementById('primary').click());
+  await page.waitForFunction(() => window.__arashi.mode === 'TitleSequence' || window.__arashi.mode === 'running');
+  // The title sequence starts dark: wait up to 8 s for it to draw.
+  let lit = 0;
+  for (let t = 0; t < 40 && lit <= 500; t++) {
+    await page.waitForTimeout(200);
+    lit = await page.evaluate(() => { const c = document.getElementById('screen'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) n++; return n; });
+  }
+  record('hosted', 'the title loop runs and draws', lit > 500, lit + ' lit pixels');
+  if (outDir) await page.screenshot({ path: `${outDir}/${engine}-hosted-title.png` });
+  await ctx.close();
+}
+
+await browser.close();
+server.close();
+// The M4B page and the hosted preview are the old build, which still makes the browser's /favicon.ico
+// request (fixed in M5); their messages are listed apart from this build's.
+const old = (t) => t.includes('m4b-index.html') || (!!hosted && t.includes(hosted));
+const oldNotes = [...problems.filter(old), ...notFound.filter((n) => old(n.from)).map((n) => 'not found: ' + n.url)];
+const own = [...problems.filter((p) => !old(p)), ...notFound.filter((n) => !old(n.from)).map((n) => 'not found: ' + n.url + (n.from ? ' (from ' + n.from + ')' : ''))];
+if (oldNotes.length) record('console', 'the M4B comparison page and hosted preview (old build)', null, [...new Set(oldNotes)].join(' | '));
+record('console', 'this build: no console errors or warnings, no requests elsewhere', own.length === 0, own.join(' | ') || 'none');
+const report = { engine, version, date: new Date().toISOString().slice(0, 10), results };
+if (outDir) writeFileSync(`${outDir}/${engine}-release-qa.json`, JSON.stringify(report, null, 1) + '\n');
+for (const r of results) console.log(`${r.result.padEnd(5)} ${r.area.padEnd(12)} ${r.check}${r.detail ? ' — ' + r.detail : ''}`);
+console.log(`${engine} ${version}: ${results.filter((r) => r.result === 'pass').length} pass, ${failed} fail, ${results.filter((r) => r.result === 'info').length} info`);
+process.exit(failed ? 1 : 0);

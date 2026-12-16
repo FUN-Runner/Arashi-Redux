@@ -1,6 +1,8 @@
 // Real-browser check of the standalone build (dist/index.html). Not part of `node --test`:
 // it needs a Playwright install, which is not a project dependency.
-// Usage: NODE_PATH="$(npm root -g)" node tests/browser-smoke.mjs [chrome|chromium|firefox] [screenshot-dir]
+// Usage: NODE_PATH="$(npm root -g)" node tests/browser-smoke.mjs [chrome|chromium|firefox|webkit] [screenshot-dir]
+// ARASHI_BASE=http://127.0.0.1:8123/ runs the same checks on the pages served over HTTP from that address
+// (a folder holding index.html and visual-lab.html) instead of the files in dist/ (M5).
 import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +12,8 @@ let playwright;
 try { playwright = require('playwright'); } catch { console.error('Playwright not found. Install it globally and run with NODE_PATH="$(npm root -g)".'); process.exit(2); }
 const engine = process.argv[2] || 'chrome', shots = process.argv[3] || '';
 if (shots) mkdirSync(shots, { recursive: true });
-const url = 'file://' + fileURLToPath(new URL('../dist/index.html', import.meta.url)).split('/').map(encodeURIComponent).join('/') + '?seed=12345';
+const base = process.env.ARASHI_BASE || 'file://' + fileURLToPath(new URL('../dist/', import.meta.url)).split('/').map(encodeURIComponent).join('/');
+const url = base + 'index.html?seed=12345';
 const browser = engine === 'chrome' ? await playwright.chromium.launch({ channel: 'chrome' })
   : engine === 'chromium' ? await playwright.chromium.launch({ args: ['--disable-gpu'] }) : await playwright[engine].launch();
 const page = await browser.newPage({ viewport: { width: 1100, height: 860 } });
@@ -28,7 +31,10 @@ await page.addInitScript(() => {
   document.hasFocus = () => (window.__noFocus ? false : realFocus());
 });
 const problems = [];
-page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes('willReadFrequently')) problems.push(m.type() + ': ' + m.text()); });
+// Safari (and WebKit) move Tab only between text fields and lists unless "Press Tab to highlight each
+// item" is on in the system settings; Option+Tab reaches every control, so WebKit is driven with it.
+const TAB = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
+page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes('willReadFrequently')) problems.push(`after check ${checks}: ` + m.type() + ': ' + m.text()); });
 page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
 const requests = [];
 page.on('request', (r) => requests.push(r.url()));
@@ -80,7 +86,20 @@ await page.keyboard.up('Space');
 
 // Mouse: drag when the pointer is not captured; wheel; left button fires.
 const box = await page.locator('#screen').boundingBox(), cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-if (!capture) {
+// Automated WebKit (Playwright) sends mouse moves with movementX/Y = 0, so the ship cannot be steered by
+// them; real Safari 17.6 reports movement for the same moves (M5, docs/M5_RELEASE_READINESS.md). Steering
+// by mouse is then marked not verifiable here instead of failing; the button checks still run.
+await page.evaluate(() => { window.__mv = []; document.addEventListener('mousemove', (e) => window.__mv.push(e.movementX), { once: false }); });
+await page.mouse.move(cx - 10, cy + 40); await page.mouse.move(cx + 10, cy + 40, { steps: 2 });
+const movementReported = await page.evaluate(() => window.__mv.some((x) => x !== 0));
+let mouseSteering = 'checked';
+if (!capture && !movementReported) {
+  mouseSteering = 'not verifiable (automated moves carry no movementX)';
+  await page.waitForTimeout(600);
+  await page.mouse.move(cx, cy); await page.mouse.down(); await page.waitForTimeout(500);
+  ok((await state()).shots > 0, 'left button fires');
+  await page.mouse.up();
+} else if (!capture) {
   await page.waitForTimeout(600);
   const before = (await state()).rawpos;
   await page.mouse.move(cx, cy); await page.mouse.move(cx + 80, cy, { steps: 4 }); await page.waitForTimeout(300);
@@ -473,7 +492,7 @@ ok(await page.evaluate(() => [...document.querySelectorAll('#panel fieldset lege
 // Keyboard only: Tab to the Fire "Key 1" button, Enter, then press F.
 await page.focus('#primary');
 let reached = false;
-for (let i = 0; i < 60 && !reached; i++) { await page.keyboard.press('Tab'); reached = await page.evaluate(() => document.activeElement && document.activeElement.dataset.action === 'fire' && document.activeElement.dataset.slot === '0'); }
+for (let i = 0; i < 60 && !reached; i++) { await page.keyboard.press(TAB); reached = await page.evaluate(() => document.activeElement && document.activeElement.dataset.action === 'fire' && document.activeElement.dataset.slot === '0'); }
 ok(reached, 'the key table is reachable with Tab');
 ok(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle !== 'none'), 'visible focus on the focused control');
 await page.keyboard.press('Enter');
@@ -765,7 +784,7 @@ await page.waitForTimeout(150);
 const clock0 = await page.evaluate(() => window.__arashi.audioClock);
 await page.focus('#primary');
 reached = false;
-for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press('Tab'); reached = await page.evaluate(() => document.activeElement && document.activeElement.id === 'resume-arcade'); }
+for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press(TAB); reached = await page.evaluate(() => document.activeElement && document.activeElement.id === 'resume-arcade'); }
 ok(reached, 'Resume suspended run is reachable with Tab');
 await page.keyboard.press('Enter');
 await idle();
@@ -942,8 +961,73 @@ await shot('53-narrow-suspended-list');
 await page.setViewportSize({ width: 1100, height: 860 });
 await page.evaluate(() => localStorage.removeItem('arashi-redux.suspend.v1.arcade'));
 
+// ---- M5 (release-readiness QA): fixes for shell defects found by the QA pass. ----
+// The options window is modal: Tab and Shift+Tab never reach the playfield behind it. The page is
+// brought to the front first: the second tab above took the focus, and Start asks for pointer capture.
+await page.bringToFront();
+await page.goto(plain);
+const tabStops = await page.evaluate(() => [...document.querySelectorAll('button, select, input, summary, a, [tabindex]')].filter((e) => !e.closest('[inert]') && !e.inert && !e.disabled && e.getClientRects().length && e.tabIndex >= 0).length);
+let leftPanel = [];
+await page.focus('#primary');
+for (let i = 0; i < tabStops + 3; i++) {
+  await page.keyboard.press(TAB);
+  const where = await page.evaluate(() => { const e = document.activeElement; return e && document.getElementById('panel').contains(e) ? null : (e ? e.id || e.tagName : 'none'); });
+  if (where) leftPanel.push(where);
+}
+await page.focus('#primary');
+await page.keyboard.press('Shift+' + TAB);
+const backFromStart = await page.evaluate(() => (document.getElementById('panel').contains(document.activeElement) ? null : (document.activeElement || {}).id || 'body'));
+ok(!leftPanel.includes('screen') && backFromStart !== 'screen' && await page.evaluate(() => document.getElementById('screen').inert), 'options window: Tab and Shift+Tab stay out of the playfield behind it (' + (leftPanel.join(',') || 'stayed in') + ')');
+// Shift+Tab from Start can leave the page for the browser's own controls (Firefox): focus the page again,
+// as the player's click would, before Start asks for pointer capture.
+await page.click('#panel-heading');
+await press1('primary');
+await waitShell((x) => x.kind !== 'panel', 'title after Start');
+ok(await page.evaluate(() => !document.getElementById('screen').inert && document.activeElement === document.getElementById('screen')), 'Start: the playfield is live again and focused');
+await page.keyboard.press('Escape');
+await waitShell((x) => x.kind === 'panel' || x.kind === 'paused', 'paused title');
+ok(await page.evaluate(() => document.getElementById('screen').inert), 'paused: the playfield is inert behind the window');
+await press1('primary');
+await waitShell((x) => x.kind !== 'panel' && x.kind !== 'paused', 'resumed title');
+ok(await page.evaluate(() => !document.getElementById('screen').inert), 'Resume: the playfield is live again');
+// Storage notices: settings that could not be stored, unreadable stored data, and a browser that keeps
+// nothing are said in the window, not lost silently.
+await page.goto(plain);
+ok(await page.evaluate(() => document.getElementById('storage-note').hidden), 'no storage notice when storage works');
+await page.evaluate(() => { window.__realSet5 = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('arashi-redux.settings')) throw new DOMException('full', 'QuotaExceededError'); return window.__realSet5.call(this, k, v); }; });
+await page.selectOption('#reduce-flashing', 'strict');
+const fullNote = await page.evaluate(() => { const n = document.getElementById('storage-note'); return n.hidden ? '' : n.textContent; });
+ok(/Settings could not be stored in this browser/.test(fullNote), 'a settings change that cannot be stored: said (' + fullNote + ')');
+await page.evaluate(() => { document.getElementById('panel').scrollTop = 0; });
+await shot('60-storage-notice');
+await page.evaluate(() => { Storage.prototype.setItem = window.__realSet5; });
+await page.selectOption('#reduce-flashing', 'auto');
+ok(await page.evaluate(() => document.getElementById('storage-note').hidden && JSON.parse(localStorage.getItem('arashi-redux.settings.v6')).reduceFlashing === 'auto'), 'stored again: the notice goes');
+const settingsBefore = await page.evaluate(() => localStorage.getItem('arashi-redux.settings.v6'));
+await page.evaluate(() => localStorage.setItem('arashi-redux.progress.v1', '{not json'));
+await page.goto(plain);
+const corruptNote = await page.textContent('#storage-note');
+ok(/defaults are used for: progress\./.test(corruptNote) && await page.evaluate(() => localStorage.getItem('arashi-redux.progress.v1.corrupt') === '{not json'), 'unreadable progress: said, defaults used, text kept aside');
+await page.evaluate((t) => { localStorage.removeItem('arashi-redux.progress.v1'); localStorage.removeItem('arashi-redux.progress.v1.corrupt'); localStorage.setItem('arashi-redux.settings.v6', t); }, settingsBefore);
+await page.goto(plain);
+ok(await page.evaluate(() => document.getElementById('storage-note').hidden), 'readable again: no notice');
+{
+  const ctx2 = await browser.newContext({ viewport: { width: 1100, height: 860 } });
+  const p2 = await ctx2.newPage();
+  p2.on('pageerror', (e) => problems.push('pageerror (no storage): ' + e.message));
+  await p2.addInitScript(() => { Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('blocked', 'SecurityError'); } }); });
+  await p2.goto(plain);
+  const n = await p2.evaluate(() => { const e = document.getElementById('storage-note'); return e.hidden ? '' : e.textContent; });
+  ok(/not keeping data for this page/.test(n), 'storage blocked: the page says nothing will be kept');
+  await p2.evaluate(() => document.getElementById('primary').click());
+  await p2.waitForFunction(() => window.__arashi.mode === 'TitleSequence');
+  await p2.evaluate(() => window.__arashi.pause('check', 'user'));
+  ok(await p2.evaluate(() => window.__arashi.mode === 'paused' && document.getElementById('suspend-run').hidden), 'storage blocked: the page still runs (title, pause)');
+  await ctx2.close();
+}
+
 // The visual lab page.
-const lab = 'file://' + fileURLToPath(new URL('../dist/visual-lab.html', import.meta.url)).split('/').map(encodeURIComponent).join('/');
+const lab = base + 'visual-lab.html';
 await page.goto(lab + '?scene=level-40&view=looks&look=redux');
 await page.waitForFunction(() => window.__lab && window.__lab.ready);
 ok(await page.evaluate(() => document.querySelectorAll('canvas.shot').length === 2 && window.__lab.panels[0].settings.title === 'classic' && window.__lab.panels[0].settings.background === 'black' && window.__lab.panels[1].settings.look === 'redux'), 'lab: the Original look beside Redux');
@@ -957,10 +1041,10 @@ await page.click('#play'); await page.waitForTimeout(500); await page.click('#pl
 ok(await page.evaluate(() => window.__lab.panels[0].steps > 3), 'lab: play runs the scene');
 await shot('31-visual-lab');
 
-const foreign = requests.filter((u) => !u.startsWith('file://') || !/\/dist\/(index|visual-lab)\.html$/.test(u.split('?')[0]));
+const foreign = requests.filter((u) => !u.startsWith(base) || !/\/(index|visual-lab)\.html$/.test(u.split('?')[0]));
 ok(foreign.length === 0, 'no requests beyond the page itself (' + requests.length + ' page loads; other: ' + foreign.join(', ') + ')');
 
 const version = browser.version();
 await browser.close();
-console.log(`${engine} ${version}: ${checks} checks passed; Web Locks ${locks ? 'available' : 'not available'}; auto-resume ${autoResumed ? 'resumed' : 'not exercised (page without focus headless)'}; audio clock ${audioClockRuns ? 'running' : 'not running'}; pointer capture ${capture ? 'granted' : 'not granted in this automation run (drag mode exercised)'}; console problems: ${problems.length ? problems.join(' | ') : 'none'}`);
+console.log(`${engine} ${version}: ${checks} checks passed; mouse steering ${mouseSteering}; Web Locks ${locks ? 'available' : 'not available'}; auto-resume ${autoResumed ? 'resumed' : 'not exercised (page without focus headless)'}; audio clock ${audioClockRuns ? 'running' : 'not running'}; pointer capture ${capture ? 'granted' : 'not granted in this automation run (drag mode exercised)'}; console problems: ${problems.length ? problems.join(' | ') : 'none'}`);
 if (problems.length) process.exit(1);

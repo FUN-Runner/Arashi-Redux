@@ -18,7 +18,7 @@ import { ACTIONS, ACTION_LABELS, MOUSE_ACTIONS, PAD_ACTIONS, PAD_BUTTON_NAMES, p
 import { GamepadInput } from './gamepad.mjs';
 import { keyRoute, padRoute } from './routing.mjs';
 import { InputState, packInput, MOUSE_MODES } from './input.mjs';
-import { Storage, MemoryStore, SUSPEND_KEY_PREFIX } from './storage.mjs';
+import { Storage, MemoryStore, SUSPEND_KEY_PREFIX, SETTINGS_KEY, RECORDS_KEY, PROGRESS_KEY } from './storage.mjs';
 import { SUSPEND_MODES, suspendBlock, makeRecord, checkRecord, describeRecord, fingerprint, stateHash, sealRecord } from '../shell/suspend.mjs';
 import { slotLock, suspendToSlot, resumeFromSlot, discardFromSlot } from './suspendops.mjs';
 import { AudioEngine } from '../audio/engine.mjs';
@@ -45,6 +45,7 @@ export function startApp(data, win = window, soundPack = null) {
   const lookSelect = $('look'), backgroundSelect = $('background'), glowRange = $('glow'), thicknessRange = $('thickness');
   const particlesRange = $('particles'), trailsRange = $('trails'), reduceFlashSelect = $('reduce-flashing'), titleSelect = $('title-treatment');
   const soundSet = $('sound-set'), audioMixing = $('audio-mixing'), soundCheck = $('sound-check'), soundPlay = $('sound-play'), audioState = $('audio-state');
+  const storageNote = $('storage-note');
   const params = new URLSearchParams(win.location.search);
   // Review starts (?level=N, ?seed=N) skip the title and level select and never touch the tables.
   const review = params.has('level') || params.has('seed') ? { level: Math.max(1, Math.trunc(Number(params.get('level')) || 1)), seed: params.has('seed') ? Number(params.get('seed')) : null } : null;
@@ -77,6 +78,26 @@ export function startApp(data, win = window, soundPack = null) {
   let screen = null, mode = 'panel', paused = false, pausedBy = null, dragging = false, captureFailed = false, resumeTimer = null, capturing = null;
   let replay = null, acc = 0, last = null, pending = { start: false, quit: false, click: false, keys: [], scroll: 0 };
   const modeName = () => (settings.restart ? 'practice' : 'arcade');
+  // Storage notices (M5): a browser that keeps nothing for this page, stored data set aside because it
+  // could not be read, and settings that could not be stored are said in the options window instead
+  // of being lost silently. The line stays until the cause is gone.
+  const unreadable = storage.problems.filter((p) => / unreadable, kept as /.test(p)).map((p) => p.split(':')[0]);
+  const storageNotes = {
+    unavailable: persistent ? '' : 'This browser is not keeping data for this page (storage is blocked or unavailable): settings, scores, progress and saved games last only until it closes.',
+    unreadable: unreadable.length ? `Stored data could not be read, so defaults are used for: ${unreadable.map((k) => ({ [SETTINGS_KEY]: 'settings', [RECORDS_KEY]: 'scores and saved games', [PROGRESS_KEY]: 'progress' })[k] || k).join(', ')}. The unreadable text is kept aside (key ending ".corrupt").` : '',
+    settings: '',
+  };
+  function showStorageNote() {
+    const t = [storageNotes.unavailable, storageNotes.unreadable, storageNotes.settings].filter(Boolean).join(' ');
+    storageNote.textContent = t;
+    storageNote.hidden = !t;
+  }
+  function saveSettings() {
+    const ok = storage.saveSettings(settings);
+    storageNotes.settings = ok ? '' : 'Settings could not be stored in this browser (it may be full); they apply until the page closes.';
+    showStorageNote();
+    return ok;
+  }
   const freshSeed = () => (Math.floor(win.performance.now() * 1000 + Date.now()) % 2147483646) + 1;
 
   // ---- settings -------------------------------------------------------------------------------
@@ -143,7 +164,7 @@ export function startApp(data, win = window, soundPack = null) {
       Object.assign(screen.options, { absMove: options.absMove, rotationType: options.rotationType, sensitivity: options.sensitivity });
       if (replay) replay.optionChanges.push({ step: replay.steps.length, options: { ...screen.options } });
     }
-    storage.saveSettings(settings);
+    saveSettings();
   }
   const inGame = () => screen instanceof Game || screen instanceof GameOver;
 
@@ -211,7 +232,7 @@ export function startApp(data, win = window, soundPack = null) {
     presetSelect.value = settings.controlPreset;
     applyControls();
     showKeys();
-    storage.saveSettings(settings);
+    saveSettings();
     const again = $('key-table').querySelector(`button[data-action="${action}"][data-slot="${slot}"]`);
     if (again) again.focus();
   }
@@ -471,7 +492,7 @@ export function startApp(data, win = window, soundPack = null) {
   // The rebuilt game, paused, with nothing held and no time owed; Resume continues it.
   function enterRestored({ record, steps, game }) {
     const restart = record.start.restart;
-    if (settings.restart !== restart) { settings.restart = restart; gameModeSelect.value = String(restart); storage.saveSettings(settings); }
+    if (settings.restart !== restart) { settings.restart = restart; gameModeSelect.value = String(restart); saveSettings(); }
     screen = game; mode = 'run';
     replay = { seed: record.start.seed, startLevel: record.start.startLevel, saved: record.start.saved, restart, options: { ...record.start.options },
       optionChanges: record.optionChanges.map((c) => ({ step: c.step, options: { ...c.options } })), steps, assists: { ...record.assists }, scoreTable: record.start.scoreTable, resumedFrom: record.id };
@@ -559,7 +580,7 @@ export function startApp(data, win = window, soundPack = null) {
   function resume() {
     if (suspendBusy) return;                       // a suspend or a restore is being checked
     if (resumeTimer) { win.clearTimeout(resumeTimer); resumeTimer = null; }
-    paused = false; pausedBy = null; overlay.hidden = true; input.clear(); gamepad.clear(); acc = 0; last = null;
+    paused = false; pausedBy = null; showOverlay(false); input.clear(); gamepad.clear(); acc = 0; last = null;
     unlockAudio(); audio.resume(); canvas.focus(); capture(); describe();
   }
   // Optional auto-resume: only after a pause caused by the window or tab, one second after it is back,
@@ -570,6 +591,12 @@ export function startApp(data, win = window, soundPack = null) {
     resumeTimer = win.setTimeout(() => { resumeTimer = null; if (paused && pausedBy === 'focus' && !doc.hidden && doc.hasFocus()) resume(); }, 1000);
   }
 
+  // The options window is modal (aria-modal): while it is up, the playfield behind it is inert, so Tab
+  // and Shift+Tab stay inside the window instead of reaching the canvas (M5).
+  function showOverlay(shown) {
+    overlay.hidden = !shown;
+    canvas.inert = shown;
+  }
   function showPanel(title, body, button) {
     heading.textContent = title;
     text.textContent = body;
@@ -583,7 +610,7 @@ export function startApp(data, win = window, soundPack = null) {
     status.textContent = '';
     closeConfirm();
     showSuspendButton();
-    overlay.hidden = false;
+    showOverlay(true);
     primary.focus();
   }
 
@@ -640,7 +667,7 @@ export function startApp(data, win = window, soundPack = null) {
   function begin() {
     unlockAudio();
     audio.resume();
-    overlay.hidden = true;
+    showOverlay(false);
     paused = false;
     input.clear();
     acc = 0; last = null;
@@ -777,7 +804,7 @@ export function startApp(data, win = window, soundPack = null) {
     if (!(screen instanceof Game)) return;
     screen.quit();                                // GameLoop.c: Q, Escape or Return ends the game
     paused = false;
-    overlay.hidden = true;
+    showOverlay(false);
     input.clear();
     acc = 0; last = null;
     stepScreen();
@@ -898,6 +925,7 @@ export function startApp(data, win = window, soundPack = null) {
 
   settingsToForm();
   readOptions();
+  showStorageNote();
   showAudioState();
   showProgress();
   showSuspended();

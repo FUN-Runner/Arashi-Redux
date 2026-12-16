@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Arashi Redux — Classic (M4B review build)</title>
+<title>Arashi Redux — Classic (M5 candidate build)</title>
+<link rel="icon" href="data:,">
 <style>
 :root{color-scheme:dark;--ink:#e6e8ee;--dim:#9aa3b5;--edge:#2c3445;--panel:#10141d;--accent:#ffe14d}
 *{box-sizing:border-box}
@@ -61,6 +62,7 @@ fieldset:disabled{opacity:.6}
 input[type=range]{width:7rem;accent-color:var(--accent)}
 #audio-state{font-size:.8rem;color:var(--dim)}
 #status{color:var(--accent);min-height:1.2em}
+#storage-note{color:var(--accent)}
 #primary{background:var(--accent);color:#111;border-color:var(--accent);font-weight:600;padding:.5rem 1.4rem;letter-spacing:.06em}
 button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid #8bd5ff;outline-offset:2px}
 details{margin-top:.75rem;font-size:.85rem;color:var(--dim)}
@@ -89,6 +91,7 @@ a{color:#8bd5ff}
         <button id="confirm-no" type="button">Cancel</button>
       </div>
       <p id="status" role="status"></p>
+      <p id="storage-note" class="hint" role="status" hidden></p>
       <div id="panel-columns">
       <details id="how-to-play"><summary>How to play: moving, firing, menus, high score, volume, display</summary>
       <dl>
@@ -246,7 +249,7 @@ a{color:#8bd5ff}
     </div>
   </div>
 </div>
-<footer><span id="note"></span><span id="info" aria-live="off"></span><span>M4B review build · not the finished game</span></footer>
+<footer><span id="note"></span><span id="info" aria-live="off"></span><span>M5 candidate build · not a release</span></footer>
 <script>
 __SCRIPT__
 </script>
