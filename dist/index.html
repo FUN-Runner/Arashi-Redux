@@ -5683,20 +5683,48 @@ class Storage {
     if (text === null) return { value: null, text };
     try { return { value: JSON.parse(text), text }; } catch { return { value: null, unreadable: true, text }; }
   }
-  // Written, then read back and compared: true only if the stored text is exactly what was written.
-  // A refused write (storage full, private mode) leaves whatever was there before.
-  saveSuspended(mode, record) {
-    const text = JSON.stringify(record);
-    try { this.store.setItem(suspendKey(mode), text); return this.store.getItem(suspendKey(mode)) === text; } catch { return false; }
+  // Commits report what is actually known afterwards (M4B review):
+  //   stored       written and read back exactly
+  //   refused      the write was refused and the previous text is confirmed in place
+  //   rolled-back  the write went through but could not be confirmed; the previous text was put back
+  //                and that is confirmed
+  //   uncertain    neither could be confirmed: the slot may hold the new text, the old one, or nothing
+  // previous: the text expected in the slot before the write (null for none).
+  saveSuspended(mode, record, previous = null) {
+    const key = suspendKey(mode), text = JSON.stringify(record);
+    try { this.store.setItem(key, text); } catch {
+      // A refused setItem leaves the old value (Web Storage); confirm it rather than assume it.
+      const now = this.readSlot(key);
+      return now.ok && now.text === previous ? { state: 'refused' } : { state: 'uncertain' };
+    }
+    const back = this.readSlot(key);
+    if (back.ok && back.text === text) return { state: 'stored', text };
+    return this.putBack(key, previous) ? { state: 'rolled-back' } : { state: 'uncertain' };
   }
-  // Removed, and checked to be gone. expectText: remove only if the stored text is still this one
-  // (another tab may have replaced it meanwhile).
-  removeSuspended(mode, expectText = undefined) {
-    try {
-      if (expectText !== undefined && this.store.getItem(suspendKey(mode)) !== expectText) return false;
-      this.store.removeItem(suspendKey(mode));
-      return this.store.getItem(suspendKey(mode)) === null;
-    } catch { return false; }
+  //   removed      gone, confirmed
+  //   changed      the slot no longer held the expected text, so nothing was done
+  //   kept         the removal did not happen; the text is confirmed still there
+  //   unavailable  the slot could not be read, so nothing was done
+  //   uncertain    the removal was attempted but its result could not be confirmed
+  removeSuspended(mode, expectText) {
+    const key = suspendKey(mode), cur = this.readSlot(key);
+    if (!cur.ok) return { state: 'unavailable' };
+    if (cur.text !== expectText) return { state: 'changed' };
+    try { this.store.removeItem(key); } catch { /* checked below */ }
+    const now = this.readSlot(key);
+    if (now.ok && now.text === null) return { state: 'removed' };
+    if (now.ok && now.text === expectText) return { state: 'kept' };
+    return { state: 'uncertain' };
+  }
+  // Put a slot back to text (or empty it for null) and confirm. Used to undo an unconfirmed commit.
+  putBack(key, text) {
+    try { if (text === null) this.store.removeItem(key); else this.store.setItem(key, text); } catch { /* checked below */ }
+    const now = this.readSlot(key);
+    return now.ok && now.text === text;
+  }
+  restoreSuspended(mode, text) { return this.putBack(suspendKey(mode), text); }
+  readSlot(key) {
+    try { return { ok: true, text: this.store.getItem(key) }; } catch { return { ok: false, text: undefined }; }
   }
 
   keepCorrupt(key, text) {
@@ -5726,7 +5754,7 @@ class MemoryStore {
 // of every step since (the replay log the page already keeps), so the record holds those and the
 // game is rebuilt by stepping a new one through the same inputs. Nothing else is involved: the game
 // reads no clock, no settings and no storage while it steps, and sounds and drawing only listen.
-// To be sure, the record also holds a hash of the full game state (Game.snapshot and the display
+// To be sure, the record also holds a check value (fingerprint, below) of the full game state (Game.snapshot and the display
 // list) at the moment it was suspended; a rebuilt game must match it, or it is refused and the record
 // kept. The hash is checked twice: before the record is written (so nothing that cannot be resumed
 // is ever stored) and when it is resumed (so a record from a build with different rules, or a damaged
@@ -5738,21 +5766,28 @@ class MemoryStore {
 
 
 
-const SUSPEND_FORMAT = 1;
+const SUSPEND_FORMAT = 2;              // 2: FNV-1a 64 check values and a record checksum (format 1 was the first review build)
 const SUSPEND_MODES = ['arcade', 'practice'];
 const SENSITIVITIES = [2, 3, 4, 7];
 const isWholeIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
-// FNV-1a over a string, two independent 32-bit lanes (64 bits): not for security, only to notice a
-// different state or different data.
+// The check value: 64-bit FNV-1a (offset basis 0xcbf29ce484222325, prime 0x100000001b3) over the
+// UTF-8 bytes of the text, as 16 lowercase hex digits. Not for security: it only notices a different
+// state, damaged data or another build. Each byte step (xor, then multiply by an odd prime modulo
+// 2^64) is one-to-one, so two texts that differ early and share a long identical tail still differ at
+// the end. Computed in four 16-bit limbs so it is exact in JavaScript numbers.
+const UTF8 = new TextEncoder();
 function fingerprint(text) {
-  let a = 0x811c9dc5, b = 0x050c5d1f;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    a = Math.imul(a ^ c, 0x01000193) >>> 0;
-    b = Math.imul(b ^ c, 0x01000193 ^ 0x5bd1e995) >>> 0;
+  const bytes = UTF8.encode(text);
+  let h0 = 0x2325, h1 = 0x8422, h2 = 0x9ce4, h3 = 0xcbf2;
+  for (let i = 0; i < bytes.length; i++) {
+    h0 ^= bytes[i];
+    // h * (2^40 + 0x1b3) mod 2^64
+    let t0 = h0 * 0x1b3, t1 = h1 * 0x1b3, t2 = h2 * 0x1b3 + h0 * 0x100, t3 = h3 * 0x1b3 + h1 * 0x100;
+    t1 += t0 >>> 16; t2 += t1 >>> 16; t3 += t2 >>> 16;
+    h0 = t0 & 0xffff; h1 = t1 & 0xffff; h2 = t2 & 0xffff; h3 = t3 & 0xffff;
   }
-  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+  return [h3, h2, h1, h0].map((x) => x.toString(16).padStart(4, '0')).join('');
 }
 
 function stateHash(game) { return fingerprint(JSON.stringify(game.snapshot()) + '|' + JSON.stringify(game.dl)); }
@@ -5792,7 +5827,7 @@ function suspendBlock({ game, run, replay, review, persistent = true }) {
 
 // The record. id: the run's identity; now: an ISO time; dataHash: fingerprint of the game data.
 function makeRecord({ id, game, run, replay, dataHash, now }) {
-  return {
+  return sealRecord({
     format: SUSPEND_FORMAT,
     mode: run.restart ? 'practice' : 'arcade',
     id,
@@ -5806,8 +5841,19 @@ function makeRecord({ id, game, run, replay, dataHash, now }) {
     assists: { ...(replay.assists || {}) },
     summary: { level: game.level.lvNumber, score: game.hero.score, lives: game.hero.lives, phase: game.phase },
     check: stateHash(game),
-  };
+  });
 }
+
+// The record checksum: fingerprint of the record's JSON without its "sum" field, which is written
+// last. It notices accidental damage to any field, the bookkeeping (start level, saved and assisted
+// flags, phase, summary) included, before anything else is trusted. Not a security measure.
+function sealRecord(record) {
+  const { sum, ...rest } = record;
+  return { ...rest, sum: fingerprint(JSON.stringify(rest)) };
+}
+const sealed = (raw) => { const { sum, ...rest } = raw; return typeof sum === 'string' && sum === fingerprint(JSON.stringify(rest)); };
+const PHASES = ['intro', 'play', 'spikemsg', 'fly', 'flywait'];
+const AUTOFIRE = ['off', 'toggle', 'always'];
 
 function validOptions(o, full) {
   return !!o && typeof o === 'object' && typeof o.absMove === 'boolean' && isWholeIn(o.rotationType, 0, 3) && SENSITIVITIES.includes(o.sensitivity)
@@ -5821,6 +5867,7 @@ function checkRecord(raw, mode, dataHash) {
   if (typeof raw !== 'object' || Array.isArray(raw)) return { problem: 'The suspended run is unreadable.' };
   if (raw.format !== SUSPEND_FORMAT) return { problem: `The suspended run was made by another version of Arashi Redux (format ${JSON.stringify(raw.format)}), so it cannot be resumed here.` };
   if (raw.mode !== mode || !SUSPEND_MODES.includes(mode)) return { problem: 'The suspended run is filed under the wrong mode.' };
+  if (!sealed(raw)) return { problem: 'The suspended run is damaged (its checksum does not match).' };
   const s = raw.start, restart = mode === 'practice' ? 1 : 0;
   if (!s || typeof s !== 'object' || !isWholeIn(s.seed, -2147483648, 4294967295) || !isWholeIn(s.startLevel, 1, 32000) || s.restart !== restart
     || !(s.saved === null || validSaved(s.saved, restart)) || !validOptions(s.options, true) || !validTable(s.scoreTable)) {
@@ -5834,9 +5881,12 @@ function checkRecord(raw, mode, dataHash) {
     return { problem: 'The suspended run is damaged (option changes).' };
   }
   const r = raw.run;
-  if (!r || !isWholeIn(r.startLevel, 1, 32000) || !isWholeIn(r.level, 1, 32000) || typeof r.saved !== 'boolean' || typeof r.assisted !== 'boolean') return { problem: 'The suspended run is damaged (run details).' };
+  // The run's bookkeeping must agree with how it started (main.mjs toGame) and with its assists.
+  if (!r || !isWholeIn(r.startLevel, 1, 32000) || !isWholeIn(r.level, 1, 32000) || typeof r.saved !== 'boolean' || typeof r.assisted !== 'boolean'
+    || r.level !== s.startLevel || r.saved !== (s.saved !== null) || r.startLevel !== (s.saved ? s.saved.lvnum : s.startLevel)
+    || !raw.assists || !AUTOFIRE.includes(raw.assists.autofire) || r.assisted !== (raw.assists.autofire !== 'off')) return { problem: 'The suspended run is damaged (run details).' };
   const m = raw.summary;
-  if (!m || !isWholeIn(m.level, 1, 32000) || !isWholeIn(m.score, 0, 2147483647) || !isWholeIn(m.lives, 0, 99)) return { problem: 'The suspended run is damaged (summary).' };
+  if (!m || !isWholeIn(m.level, 1, 32000) || !isWholeIn(m.score, 0, 2147483647) || !isWholeIn(m.lives, 0, 99) || !PHASES.includes(m.phase)) return { problem: 'The suspended run is damaged (summary).' };
   if (typeof raw.check !== 'string' || !/^[0-9a-f]{16}$/.test(raw.check)) return { problem: 'The suspended run is damaged (no state check).' };
   if (raw.dataHash !== dataHash) return { problem: 'The suspended run was made with different game data (another build), so it cannot be resumed exactly.' };
   return { record: raw, steps };
@@ -5869,7 +5919,7 @@ function rebuilder(data, record, steps) {
     verify() {
       const m = record.summary;
       return i >= steps.length && game.phase !== 'over' && stateHash(game) === record.check
-        && m.level === game.level.lvNumber && m.score === game.hero.score && m.lives === game.hero.lives;
+        && m.level === game.level.lvNumber && m.score === game.hero.score && m.lives === game.hero.lives && m.phase === game.phase;
     },
   };
 }
@@ -5885,6 +5935,102 @@ function rebuild(data, record, steps) {
 function describeRecord(record) {
   const m = record.summary, when = typeof record.suspended === 'string' ? record.suspended.replace('T', ' ').slice(0, 16) : '';
   return `${record.mode === 'practice' ? 'Practice' : 'Arcade'}, level ${m.level}, score ${m.score}, ships ${m.lives}${when ? ', suspended ' + when : ''}`;
+}
+
+// ---- src/app/suspendops.mjs ----
+// SPDX-License-Identifier: GPL-2.0-only
+// Suspended-run slot operations (M4B, after the PMO review of 923d994). Every change to a slot
+// (suspend, resume, discard) runs under one lock and acts only on the exact record the player was
+// shown: if the slot holds anything else by the time the lock is held, nothing is done and the caller
+// is told. Results say what is actually known (storage.mjs commit states), so the page never claims
+// more than it can confirm and never leaves two playable copies of one run.
+//
+// The lock: a queue inside the page, and a Web Lock (navigator.locks) across tabs and windows of the
+// same browser profile where the browser has one. Without Web Locks, the expected-text checks still
+// stop most races, but a change made by another tab between this tab's check and its write is not
+// excluded (docs/M4B_SUSPEND_RESUME.md).
+
+
+const SUSPEND_LOCK_NAME = 'arashi-redux.suspend';
+const REBUILD_SLICE = 4000;                        // steps rebuilt between two paints
+
+function slotLock(nav) {
+  const locks = nav && nav.locks && typeof nav.locks.request === 'function' ? nav.locks : null;
+  let queue = Promise.resolve();
+  const lock = (fn) => {
+    const run = async () => {
+      if (locks) {
+        let ran = false;
+        try { return await locks.request(SUSPEND_LOCK_NAME, () => { ran = true; return fn(); }); } catch (e) { if (ran) throw e; }
+      }
+      return fn();
+    };
+    const p = queue.then(run, run);
+    queue = p.then(() => {}, () => {});
+    return p;
+  };
+  lock.shared = !!locks;
+  return lock;
+}
+
+const noTick = () => Promise.resolve();
+
+// Rebuild a checked record in slices; true if it matches its check values.
+async function rebuildChecked(data, record, steps, tick, progress) {
+  const rb = rebuilder(data, record, steps);
+  while (!rb.step(REBUILD_SLICE)) { if (progress) progress(rb.position / steps.length); await tick(); }
+  return rb.verify() ? rb.game : null;
+}
+
+// Store record in the slot of mode, if the slot still holds expectText (null: empty). The record is
+// first rebuilt from its own JSON and must match. Returns { state }: changed, unavailable, unverified
+// (with problem), or a commit state: stored, refused, rolled-back, uncertain.
+function suspendToSlot({ storage, lock, data, dataHash, mode, record, expectText, tick = noTick, progress = null }) {
+  return lock(async () => {
+    const cur = storage.loadSuspended(mode);
+    if (cur.unavailable) return { state: 'unavailable' };
+    if (cur.text !== expectText) return { state: 'changed' };
+    const copy = JSON.parse(JSON.stringify(record)), chk = checkRecord(copy, mode, dataHash);
+    if (!chk.record) return { state: 'unverified', problem: chk.problem };
+    if (!(await rebuildChecked(data, copy, chk.steps, tick, progress))) return { state: 'unverified', problem: 'it would not resume exactly' };
+    // Nothing else may have changed the slot while this tab held the lock, but check again for a
+    // browser without Web Locks.
+    if (storage.loadSuspended(mode).text !== expectText) return { state: 'changed' };
+    return storage.saveSuspended(mode, record, expectText);
+  });
+}
+
+// Take the run shown as presentedText out of the slot of mode, rebuilt. Returns { state: 'resumed',
+// record, steps, game } or { state, problem? }: none (empty now), changed (not what was shown),
+// unavailable, invalid, mismatch (did not rebuild exactly), kept (could not be taken out; still
+// stored), uncertain (whether it was taken out is unknown). Only 'resumed' may be played.
+function resumeFromSlot({ storage, lock, data, dataHash, mode, presentedText, tick = noTick, progress = null }) {
+  return lock(async () => {
+    const got = storage.loadSuspended(mode);
+    if (got.unavailable) return { state: 'unavailable' };
+    if (got.text === null) return { state: 'none' };
+    if (got.text !== presentedText) return { state: 'changed' };
+    if (got.unreadable) return { state: 'invalid', problem: 'The suspended run is unreadable.' };
+    const chk = checkRecord(got.value, mode, dataHash);
+    if (!chk.record) return { state: 'invalid', problem: chk.problem };
+    const game = await rebuildChecked(data, chk.record, chk.steps, tick, progress);
+    if (!game) return { state: 'mismatch' };
+    const rm = storage.removeSuspended(mode, got.text);
+    if (rm.state === 'removed') return { state: 'resumed', record: chk.record, steps: chk.steps, game };
+    // Not confirmed gone: put it back if possible, and do not play it either way.
+    if (rm.state === 'uncertain') return storage.restoreSuspended(mode, got.text) ? { state: 'kept' } : { state: 'uncertain' };
+    return { state: rm.state === 'changed' ? 'changed' : rm.state };
+  });
+}
+
+// Remove the run shown as presentedText. Returns { state }: removed, none (already gone), changed,
+// kept, unavailable, uncertain.
+function discardFromSlot({ storage, lock, mode, presentedText }) {
+  return lock(async () => {
+    const rm = storage.removeSuspended(mode, presentedText);
+    if (rm.state === 'changed') return { state: storage.loadSuspended(mode).text === null ? 'none' : 'changed' };
+    return rm;
+  });
 }
 
 // ---- src/audio/channels.mjs ----
@@ -6337,6 +6483,7 @@ function originalSounds(pack) {
 
 
 
+
 const TICK_MS = 1000 / 60.15;                    // one Macintosh tick
 const MAX_STEPS_PER_FRAME = 8;                   // a longer stall is dropped, not replayed
 
@@ -6426,6 +6573,8 @@ function startApp(data, win = window, soundPack = null) {
     soundSet.querySelector('option[value=original]').disabled = !originals;
   }
   function readOptions() {
+    // A suspend check or a restore is running: the paused run and the settings must not change.
+    if (suspendBusy) { settingsToForm(); return; }
     settings.mouseMode = modeSelect.value;
     settings.sensitivity = Number(sensSelect.value);
     settings.reverseKeys = reverseKeys.checked;
@@ -6496,7 +6645,7 @@ function startApp(data, win = window, soundPack = null) {
         b.textContent = capturing && capturing.action === a && capturing.slot === slot ? 'Press a key…' : code ? keyLabel(code) : '(none)';
         b.setAttribute('aria-label', `${ACTION_LABELS[a]}, key ${slot + 1}: ${code ? keyLabel(code) : 'none'}. Change`);
         b.dataset.action = a; b.dataset.slot = String(slot);
-        b.addEventListener('click', () => { capturing = { action: a, slot }; controlsStatus.textContent = `Press the key for ${ACTION_LABELS[a]} (Escape cancels, Backspace clears).`; showKeys(); body.querySelector(`button[data-action="${a}"][data-slot="${slot}"]`).focus(); });
+        b.addEventListener('click', () => { if (suspendBusy) return; capturing = { action: a, slot }; controlsStatus.textContent = `Press the key for ${ACTION_LABELS[a]} (Escape cancels, Backspace clears).`; showKeys(); body.querySelector(`button[data-action="${a}"][data-slot="${slot}"]`).focus(); });
         td.appendChild(b);
         tr.appendChild(td);
       }
@@ -6525,6 +6674,7 @@ function startApp(data, win = window, soundPack = null) {
     if (again) again.focus();
   }
   function applyControlPreset(name) {
+    if (suspendBusy) { settingsToForm(); return; }
     if (name === 'custom') return;
     const b = presetBindings(name);
     settings.controlPreset = name;
@@ -6534,6 +6684,7 @@ function startApp(data, win = window, soundPack = null) {
     readOptions();
   }
   function restoreControls() {
+    if (suspendBusy) return;
     const d = controlDefaults();
     Object.assign(settings, { controlPreset: d.controlPreset, keys: d.keys, mouseButtons: d.mouseButtons, wheel: d.wheel, reverseWheel: d.reverseWheel, pad: d.pad, autofire: d.autofire, reverseKeys: false, mouseMode: 'right-clockwise', sensitivity: 4 });
     settingsToForm();
@@ -6614,6 +6765,7 @@ function startApp(data, win = window, soundPack = null) {
   }
   let confirmAction = null;
   function askConfirm(textValue, action, yesLabel = 'Yes, reset') {
+    if (suspendBusy) return;
     confirmAction = action;
     $('confirm-text').textContent = textValue;
     $('confirm-yes').textContent = yesLabel;
@@ -6625,23 +6777,15 @@ function startApp(data, win = window, soundPack = null) {
   // ---- suspended runs (M4B) ---------------------------------------------------------------------------
   // Suspend run (pause menu) stores the whole run (src/shell/suspend.mjs) and goes back to the options;
   // Resume suspended run (options, Game) rebuilds it, checks it, takes it out of storage and shows it
-  // paused. Separate from Save game. Writes and resumptions go through a Web Lock where the browser
-  // has them, so two tabs cannot resume the same run; see docs/M4B_SUSPEND_RESUME.md for what that
-  // does and does not guarantee.
+  // paused; Discard removes it. Separate from Save game. Every slot change goes through one lock and
+  // acts only on the record the player was shown (suspendops.mjs). While a check or a restore runs, the
+  // panel is frozen (inert): nothing can change the paused run, the settings or the slots meanwhile.
   let suspendBusy = false, dataHashValue = null;
   const dataHash = () => (dataHashValue ??= fingerprint(JSON.stringify(data)));
   const newRunId = () => 'r' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 2176782336).toString(36);
   const modeLabel = (m) => (m === 'practice' ? 'Practice' : 'Arcade');
   const tick = () => new Promise((r) => win.setTimeout(r, 0));
-  const SLICE = 4000;                               // steps rebuilt between two paints
-  async function withSuspendLock(fn) {
-    const locks = win.navigator && win.navigator.locks;
-    if (locks && typeof locks.request === 'function') {
-      let ran = false;
-      try { return await locks.request('arashi-redux.suspend', () => { ran = true; return fn(); }); } catch (e) { if (ran) throw e; }
-    }
-    return fn();                                    // no Web Locks: one tab at a time is not enforced
-  }
+  const slotLockFn = slotLock(win.navigator);
   function suspendReason() { return suspendBlock({ game: screen instanceof Game ? screen : null, run, replay, review, persistent }); }
   function showSuspendButton() {
     const gamePause = paused && screen instanceof Game, why = gamePause ? suspendReason() : null;
@@ -6649,15 +6793,28 @@ function startApp(data, win = window, soundPack = null) {
     suspendButton.disabled = !!why || suspendBusy;
     suspendReasonText.textContent = why ? 'Suspend run is not available: ' + why : '';
   }
-  function setBusy(b) {
+  // Modal while busy: everything in the panel but the status line is inert (no clicks, keys or focus),
+  // a key capture in progress is cancelled, and the keyboard handler and readOptions ignore input.
+  const busyParts = () => [$('panel-columns'), primary.parentElement, $('confirm-row')];
+  function setBusy(b, what = '') {
     suspendBusy = b;
+    if (b) {
+      closeConfirm();
+      if (capturing) { capturing = null; showKeys(); controlsStatus.textContent = 'Not changed.'; }
+      if (doc.activeElement && doc.activeElement !== doc.body) doc.activeElement.blur();
+      status.textContent = what;
+    }
+    for (const el of busyParts()) el.inert = b;
+    overlay.setAttribute('aria-busy', b ? 'true' : 'false');
     for (const el of [primary, saveButton, endButton, restartButton, suspendButton, ...suspendList.querySelectorAll('button')]) el.disabled = b;
     if (!b) {
       if (paused && screen instanceof Game) saveButton.disabled = !(screen.phase === 'play' && !review);
       showSuspendButton();
     }
   }
-  // The list in the options: one line per mode with a stored run, with Resume and Discard.
+  const focusOn = (el) => { if (el && !el.disabled && el.isConnected) el.focus(); else primary.focus(); };
+  // The list in the options: one line per mode with a stored run, with Resume and Discard; each acts on
+  // the exact text shown here.
   function showSuspended() {
     suspendList.textContent = '';
     for (const m of SUSPEND_MODES) {
@@ -6673,15 +6830,13 @@ function startApp(data, win = window, soundPack = null) {
       resumeB.textContent = 'Resume suspended run';
       resumeB.setAttribute('aria-label', `Resume the suspended ${modeLabel(m)} run`);
       resumeB.disabled = !chk.record || !!review || suspendBusy;
-      if (review) resumeB.title = 'Review starts never resume a counted run.';
       discardB.textContent = 'Discard…';
       discardB.setAttribute('aria-label', `Discard the suspended ${modeLabel(m)} run`);
-      discardB.disabled = suspendBusy;
-      resumeB.addEventListener('click', () => resumeSuspended(m));
-      discardB.addEventListener('click', () => askConfirm(`Discard the suspended ${modeLabel(m)} run? It cannot be brought back.`, () => {
-        status.textContent = storage.removeSuspended(m, got.text) ? `Suspended ${modeLabel(m)} run discarded.` : 'It changed in another tab or could not be removed; nothing was discarded.';
-        showSuspended();
-      }, 'Yes, discard'));
+      discardB.disabled = !!review || suspendBusy;       // review links never change real slots
+      if (review) resumeB.title = discardB.title = 'Review starts never resume or change a counted run.';
+      const shown = got.text;
+      resumeB.addEventListener('click', () => resumeSuspended(m, shown));
+      discardB.addEventListener('click', () => askConfirm(`Discard the suspended ${modeLabel(m)} run? It cannot be brought back.`, () => discardSuspended(m, shown), 'Yes, discard'));
       li.append(resumeB, discardB);
       suspendList.appendChild(li);
     }
@@ -6692,65 +6847,84 @@ function startApp(data, win = window, soundPack = null) {
     const why = suspendReason();
     if (why) { status.textContent = why; return; }
     const m = run.restart ? 'practice' : 'arcade', old = storage.loadSuspended(m);
+    if (old.unavailable) { status.textContent = 'Storage could not be read; nothing was stored. The game is still paused.'; return; }
     const same = old.value && old.value.id === run.id;           // this run, suspended before: replaced without asking
-    if (old.text !== null && old.text !== undefined && !same) {
+    if (old.text !== null && !same) {
       const chk = old.unreadable ? null : checkRecord(old.value, m, dataHash());
       const what = chk && chk.record ? describeRecord(chk.record) : 'one that cannot be resumed';
       askConfirm(`Replace the suspended ${modeLabel(m)} run (${what})? It cannot be brought back.`, () => doSuspend(m, old.text), 'Yes, replace');
-    } else doSuspend(m, old.text ?? null);
+    } else doSuspend(m, old.text);
   }
-  async function doSuspend(m, expectText) {
-    if (suspendBusy || !paused || !(screen instanceof Game) || suspendReason()) return;
-    setBusy(true);
-    status.textContent = 'Checking the run…';
-    const record = makeRecord({ id: run.id, game: screen, run, replay, dataHash: dataHash(), now: new Date().toISOString() });
-    let problem = null;
-    await withSuspendLock(async () => {
-      try {
-        const copy = JSON.parse(JSON.stringify(record)), chk = checkRecord(copy, m, dataHash());
-        if (!chk.record) { problem = chk.problem; return; }
-        const rb = rebuilder(data, copy, chk.steps);
-        while (!rb.step(SLICE)) { status.textContent = `Checking the run… ${Math.floor(100 * rb.position / chk.steps.length)}%`; await tick(); }
-        if (!rb.verify()) { problem = 'it would not resume exactly'; return; }
-        const now = storage.loadSuspended(m);
-        if (now.text !== expectText && !(now.value && now.value.id === run.id)) { problem = 'another tab changed the suspended runs meanwhile; try again'; return; }
-        if (!storage.saveSuspended(m, record)) problem = 'this browser refused to store it (it may be full)';
-      } catch (e) { problem = String(e && e.message || e); }
-    });
-    setBusy(false);
-    if (problem) { status.textContent = `The run could not be suspended: ${problem}. Nothing was stored; the game is still paused.`; return; }
-    // Stored and read back: the run leaves this page. It is not ended: no statistics, no score.
+  // Leave the game for the options without ending the run (no statistics, no score).
+  function leaveRun(title, body, note) {
     if (doc.pointerLockElement === canvas) doc.exitPointerLock();
     run = null; replay = null; screen = null; paused = false; pausedBy = null; mode = 'panel';
     input.clear(); gamepad.clear(); acc = 0; last = null; dragging = false;
     info.textContent = '';
-    showPanel('Arashi Redux', `Run suspended: ${describeRecord(record)}. Continue it later with "Resume suspended run" under Game.`, 'Start');
-    status.textContent = 'Run suspended and stored.';
+    showPanel(title, body, 'Start');
+    status.textContent = note;
     showSuspended(); describe(); draw();
   }
-  async function resumeSuspended(m) {
-    if (suspendBusy || screen || review) return;
-    setBusy(true);
-    status.textContent = 'Restoring the run…';
-    let out = null;
-    await withSuspendLock(async () => {
-      try {
-        const got = storage.loadSuspended(m);
-        if (got.text === null || got.text === undefined) { out = { msg: `There is no suspended ${modeLabel(m)} run (it may have been resumed in another tab).` }; return; }
-        if (got.unreadable) { out = { msg: 'The suspended run is unreadable. It was kept; discard it to clear it.' }; return; }
-        const chk = checkRecord(got.value, m, dataHash());
-        if (!chk.record) { out = { msg: chk.problem + ' It was kept; discard it to clear it.' }; return; }
-        const rb = rebuilder(data, chk.record, chk.steps);
-        while (!rb.step(SLICE)) { status.textContent = `Restoring the run… ${Math.floor(100 * rb.position / chk.steps.length)}%`; await tick(); }
-        if (!rb.verify()) { out = { msg: 'The suspended run could not be restored exactly (it is damaged, or was made by a different build). It was kept.' }; return; }
-        // Taken out of storage before play, and only if it is still the same record: a run is resumed once.
-        if (!storage.removeSuspended(m, got.text)) { out = { msg: 'The suspended run changed in another tab or could not be cleared, so it was not resumed (a run can be resumed only once).' }; return; }
-        out = { ok: true, record: chk.record, steps: chk.steps, game: rb.game };
-      } catch (e) { out = { msg: `The suspended run could not be restored (${String(e && e.message || e)}). It was kept.` }; }
-    });
+  async function doSuspend(m, expectText) {
+    if (suspendBusy || !paused || !(screen instanceof Game) || suspendReason()) return;
+    setBusy(true, 'Checking the run…');
+    const record = makeRecord({ id: run.id, game: screen, run, replay, dataHash: dataHash(), now: new Date().toISOString() });
+    let r;
+    try {
+      r = await suspendToSlot({ storage, lock: slotLockFn, data, dataHash: dataHash(), mode: m, record, expectText, tick,
+        progress: (f) => { status.textContent = `Checking the run… ${Math.floor(100 * f)}%`; } });
+    } catch (e) { r = { state: 'unverified', problem: String(e && e.message || e) }; }
     setBusy(false);
-    if (!out.ok) { status.textContent = out.msg; showSuspended(); return; }
-    enterRestored(out);
+    const still = 'The game is still paused.';
+    if (r.state === 'stored') { leaveRun('Arashi Redux', `Run suspended: ${describeRecord(record)}. Continue it later with "Resume suspended run" under Game.`, 'Run suspended and stored.'); return; }
+    if (r.state === 'uncertain') {
+      // The slot may now hold this run. Keeping it playable here could make two copies, so it closes.
+      leaveRun('Arashi Redux', 'This browser did not confirm whether the run was stored. So that one run can never be played twice, it was closed here. If the browser kept it, it is listed under Suspended runs.', 'Suspend not confirmed: the run was closed.');
+      return;
+    }
+    status.textContent = r.state === 'refused' ? `The run could not be suspended: this browser refused to store it (it may be full). The stored runs are unchanged. ${still}`
+      : r.state === 'rolled-back' ? `The run could not be suspended: the browser did not confirm the write, so it was undone. The stored runs are unchanged. ${still}`
+        : r.state === 'changed' ? `Another tab changed the suspended ${modeLabel(m)} run since you chose; nothing was stored. ${still}`
+          : r.state === 'unavailable' ? `Storage could not be read; nothing was stored. ${still}`
+            : `The run could not be suspended: ${r.problem}. Nothing was stored. ${still}`;
+    focusOn(suspendButton);
+  }
+  async function resumeSuspended(m, shown) {
+    if (suspendBusy || screen || review) return;
+    setBusy(true, 'Restoring the run…');
+    let r;
+    try {
+      r = await resumeFromSlot({ storage, lock: slotLockFn, data, dataHash: dataHash(), mode: m, presentedText: shown, tick,
+        progress: (f) => { status.textContent = `Restoring the run… ${Math.floor(100 * f)}%`; } });
+    } catch (e) { r = { state: 'invalid', problem: `It could not be restored (${String(e && e.message || e)}).` }; }
+    setBusy(false);
+    if (r.state === 'resumed') { enterRestored(r); return; }
+    const L = modeLabel(m);
+    status.textContent = r.state === 'none' ? `There is no suspended ${L} run any more (it may have been resumed or discarded in another tab).`
+      : r.state === 'changed' ? `The suspended ${L} run changed since this list was shown (another tab?); nothing was resumed. The list is updated.`
+        : r.state === 'invalid' ? `${r.problem} It was kept; discard it to clear it.`
+          : r.state === 'mismatch' ? 'The suspended run could not be restored exactly (it is damaged, or was made by a different build). It was kept.'
+            : r.state === 'kept' ? 'The suspended run could not be taken out of storage, so it was not resumed (a run is resumed only once). It is still stored.'
+              : r.state === 'uncertain' ? 'This browser did not confirm whether the run was taken out of storage, so it was not resumed (so that it can never be played twice). If it is still stored, it is listed below.'
+                : 'Storage could not be read; nothing was resumed.';
+    showSuspended();
+    focusOn($('resume-' + m));
+  }
+  async function discardSuspended(m, shown) {
+    if (suspendBusy || review) return;
+    setBusy(true, 'Discarding…');
+    let r;
+    try { r = await discardFromSlot({ storage, lock: slotLockFn, mode: m, presentedText: shown }); } catch { r = { state: 'uncertain' }; }
+    setBusy(false);
+    const L = modeLabel(m);
+    status.textContent = r.state === 'removed' ? `Suspended ${L} run discarded.`
+      : r.state === 'none' ? `There is no suspended ${L} run any more (another tab resumed or discarded it).`
+        : r.state === 'changed' ? `The suspended ${L} run changed since this list was shown; nothing was discarded. The list is updated.`
+          : r.state === 'kept' ? 'It could not be removed; it is still stored.'
+            : r.state === 'uncertain' ? 'This browser did not confirm whether it was discarded. The list shows what it now holds.'
+              : 'Storage could not be read; nothing was discarded.';
+    showSuspended();
+    focusOn($('discard-' + m));
   }
   // The rebuilt game, paused, with nothing held and no time owed; Resume continues it.
   function enterRestored({ record, steps, game }) {
@@ -6798,6 +6972,7 @@ function startApp(data, win = window, soundPack = null) {
   // Presets: the exact original presentation (chosen, so later default changes leave it alone), or
   // back to the current defaults for every display setting.
   function applyPreset(values, chosen) {
+    if (suspendBusy) return;
     Object.assign(settings, values);
     settings.explicit = chosen;
     settingsToForm();
@@ -7082,8 +7257,8 @@ function startApp(data, win = window, soundPack = null) {
     status.textContent = updateProgress(resetStats) ? 'Statistics reset.' : 'Statistics reset for now, but could not be stored.';
     showProgress();
   }));
-  $('confirm-yes').addEventListener('click', () => { const a = confirmAction; closeConfirm(); if (a) a(); });
-  $('confirm-no').addEventListener('click', () => { closeConfirm(); status.textContent = 'Nothing was reset.'; });
+  $('confirm-yes').addEventListener('click', () => { if (suspendBusy) return; const a = confirmAction; closeConfirm(); if (a) a(); });
+  $('confirm-no').addEventListener('click', () => { closeConfirm(); status.textContent = 'Cancelled: nothing was changed.'; });
   for (const control of [masterVolume, sfxVolume]) control.addEventListener('input', readOptions);
   for (const control of [glowRange, thicknessRange, particlesRange, trailsRange]) control.addEventListener('input', () => { readOptions(); draw(); });
   if (motionQuery && motionQuery.addEventListener) motionQuery.addEventListener('change', (e) => { display.prefersReducedMotion = e.matches; draw(); });
@@ -7132,6 +7307,7 @@ function startApp(data, win = window, soundPack = null) {
     const bound = actionForKey(settings.keys, e.code);
     const r = keyRoute({ code: e.code, key: e.key, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, repeat: e.repeat, inField },
       { capturing: !!capturing, resumePending: !!resumeTimer, screen: screenKind(), active, bound, reverseKeys: settings.reverseKeys });
+    if (suspendBusy && r.route !== 'browser') { e.preventDefault(); return; }   // modal while checking or restoring
     if (r.prevent) e.preventDefault();
     if (r.route === 'browser' || r.route === 'ignore') return;
     if (r.route === 'capture') { e.stopPropagation(); captureKey(e); return; }
@@ -7171,6 +7347,7 @@ function startApp(data, win = window, soundPack = null) {
     get pausedBy() { return pausedBy; },
     get suspendBusy() { return suspendBusy; },
     stateHash: () => (screen instanceof Game ? stateHash(screen) : null),
+    sealSuspendRecord: sealRecord,                 // browser checks: re-seal a deliberately changed record
     gamepad,
     get audioClock() { return audioClock; },
     get brand() { return brand; },

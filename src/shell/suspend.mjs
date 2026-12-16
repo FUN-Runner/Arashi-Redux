@@ -10,7 +10,7 @@
 // of every step since (the replay log the page already keeps), so the record holds those and the
 // game is rebuilt by stepping a new one through the same inputs. Nothing else is involved: the game
 // reads no clock, no settings and no storage while it steps, and sounds and drawing only listen.
-// To be sure, the record also holds a hash of the full game state (Game.snapshot and the display
+// To be sure, the record also holds a check value (fingerprint, below) of the full game state (Game.snapshot and the display
 // list) at the moment it was suspended; a rebuilt game must match it, or it is refused and the record
 // kept. The hash is checked twice: before the record is written (so nothing that cannot be resumed
 // is ever stored) and when it is resumed (so a record from a build with different rules, or a damaged
@@ -22,21 +22,28 @@ import { Game } from '../core/game.mjs';
 import { unpackInput } from '../app/input.mjs';
 import { validTable, validSaved } from './records.mjs';
 
-export const SUSPEND_FORMAT = 1;
+export const SUSPEND_FORMAT = 2;              // 2: FNV-1a 64 check values and a record checksum (format 1 was the first review build)
 export const SUSPEND_MODES = ['arcade', 'practice'];
 const SENSITIVITIES = [2, 3, 4, 7];
 const isWholeIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
-// FNV-1a over a string, two independent 32-bit lanes (64 bits): not for security, only to notice a
-// different state or different data.
+// The check value: 64-bit FNV-1a (offset basis 0xcbf29ce484222325, prime 0x100000001b3) over the
+// UTF-8 bytes of the text, as 16 lowercase hex digits. Not for security: it only notices a different
+// state, damaged data or another build. Each byte step (xor, then multiply by an odd prime modulo
+// 2^64) is one-to-one, so two texts that differ early and share a long identical tail still differ at
+// the end. Computed in four 16-bit limbs so it is exact in JavaScript numbers.
+const UTF8 = new TextEncoder();
 export function fingerprint(text) {
-  let a = 0x811c9dc5, b = 0x050c5d1f;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    a = Math.imul(a ^ c, 0x01000193) >>> 0;
-    b = Math.imul(b ^ c, 0x01000193 ^ 0x5bd1e995) >>> 0;
+  const bytes = UTF8.encode(text);
+  let h0 = 0x2325, h1 = 0x8422, h2 = 0x9ce4, h3 = 0xcbf2;
+  for (let i = 0; i < bytes.length; i++) {
+    h0 ^= bytes[i];
+    // h * (2^40 + 0x1b3) mod 2^64
+    let t0 = h0 * 0x1b3, t1 = h1 * 0x1b3, t2 = h2 * 0x1b3 + h0 * 0x100, t3 = h3 * 0x1b3 + h1 * 0x100;
+    t1 += t0 >>> 16; t2 += t1 >>> 16; t3 += t2 >>> 16;
+    h0 = t0 & 0xffff; h1 = t1 & 0xffff; h2 = t2 & 0xffff; h3 = t3 & 0xffff;
   }
-  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+  return [h3, h2, h1, h0].map((x) => x.toString(16).padStart(4, '0')).join('');
 }
 
 export function stateHash(game) { return fingerprint(JSON.stringify(game.snapshot()) + '|' + JSON.stringify(game.dl)); }
@@ -76,7 +83,7 @@ export function suspendBlock({ game, run, replay, review, persistent = true }) {
 
 // The record. id: the run's identity; now: an ISO time; dataHash: fingerprint of the game data.
 export function makeRecord({ id, game, run, replay, dataHash, now }) {
-  return {
+  return sealRecord({
     format: SUSPEND_FORMAT,
     mode: run.restart ? 'practice' : 'arcade',
     id,
@@ -90,8 +97,19 @@ export function makeRecord({ id, game, run, replay, dataHash, now }) {
     assists: { ...(replay.assists || {}) },
     summary: { level: game.level.lvNumber, score: game.hero.score, lives: game.hero.lives, phase: game.phase },
     check: stateHash(game),
-  };
+  });
 }
+
+// The record checksum: fingerprint of the record's JSON without its "sum" field, which is written
+// last. It notices accidental damage to any field, the bookkeeping (start level, saved and assisted
+// flags, phase, summary) included, before anything else is trusted. Not a security measure.
+export function sealRecord(record) {
+  const { sum, ...rest } = record;
+  return { ...rest, sum: fingerprint(JSON.stringify(rest)) };
+}
+const sealed = (raw) => { const { sum, ...rest } = raw; return typeof sum === 'string' && sum === fingerprint(JSON.stringify(rest)); };
+const PHASES = ['intro', 'play', 'spikemsg', 'fly', 'flywait'];
+const AUTOFIRE = ['off', 'toggle', 'always'];
 
 function validOptions(o, full) {
   return !!o && typeof o === 'object' && typeof o.absMove === 'boolean' && isWholeIn(o.rotationType, 0, 3) && SENSITIVITIES.includes(o.sensitivity)
@@ -105,6 +123,7 @@ export function checkRecord(raw, mode, dataHash) {
   if (typeof raw !== 'object' || Array.isArray(raw)) return { problem: 'The suspended run is unreadable.' };
   if (raw.format !== SUSPEND_FORMAT) return { problem: `The suspended run was made by another version of Arashi Redux (format ${JSON.stringify(raw.format)}), so it cannot be resumed here.` };
   if (raw.mode !== mode || !SUSPEND_MODES.includes(mode)) return { problem: 'The suspended run is filed under the wrong mode.' };
+  if (!sealed(raw)) return { problem: 'The suspended run is damaged (its checksum does not match).' };
   const s = raw.start, restart = mode === 'practice' ? 1 : 0;
   if (!s || typeof s !== 'object' || !isWholeIn(s.seed, -2147483648, 4294967295) || !isWholeIn(s.startLevel, 1, 32000) || s.restart !== restart
     || !(s.saved === null || validSaved(s.saved, restart)) || !validOptions(s.options, true) || !validTable(s.scoreTable)) {
@@ -118,9 +137,12 @@ export function checkRecord(raw, mode, dataHash) {
     return { problem: 'The suspended run is damaged (option changes).' };
   }
   const r = raw.run;
-  if (!r || !isWholeIn(r.startLevel, 1, 32000) || !isWholeIn(r.level, 1, 32000) || typeof r.saved !== 'boolean' || typeof r.assisted !== 'boolean') return { problem: 'The suspended run is damaged (run details).' };
+  // The run's bookkeeping must agree with how it started (main.mjs toGame) and with its assists.
+  if (!r || !isWholeIn(r.startLevel, 1, 32000) || !isWholeIn(r.level, 1, 32000) || typeof r.saved !== 'boolean' || typeof r.assisted !== 'boolean'
+    || r.level !== s.startLevel || r.saved !== (s.saved !== null) || r.startLevel !== (s.saved ? s.saved.lvnum : s.startLevel)
+    || !raw.assists || !AUTOFIRE.includes(raw.assists.autofire) || r.assisted !== (raw.assists.autofire !== 'off')) return { problem: 'The suspended run is damaged (run details).' };
   const m = raw.summary;
-  if (!m || !isWholeIn(m.level, 1, 32000) || !isWholeIn(m.score, 0, 2147483647) || !isWholeIn(m.lives, 0, 99)) return { problem: 'The suspended run is damaged (summary).' };
+  if (!m || !isWholeIn(m.level, 1, 32000) || !isWholeIn(m.score, 0, 2147483647) || !isWholeIn(m.lives, 0, 99) || !PHASES.includes(m.phase)) return { problem: 'The suspended run is damaged (summary).' };
   if (typeof raw.check !== 'string' || !/^[0-9a-f]{16}$/.test(raw.check)) return { problem: 'The suspended run is damaged (no state check).' };
   if (raw.dataHash !== dataHash) return { problem: 'The suspended run was made with different game data (another build), so it cannot be resumed exactly.' };
   return { record: raw, steps };
@@ -153,7 +175,7 @@ export function rebuilder(data, record, steps) {
     verify() {
       const m = record.summary;
       return i >= steps.length && game.phase !== 'over' && stateHash(game) === record.check
-        && m.level === game.level.lvNumber && m.score === game.hero.score && m.lives === game.hero.lives;
+        && m.level === game.level.lvNumber && m.score === game.hero.score && m.lives === game.hero.lives && m.phase === game.phase;
     },
   };
 }

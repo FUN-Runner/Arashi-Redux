@@ -47,6 +47,6 @@
 - No new imports. The Original key preset uses the facts of the shipped `KEYS 128` resource (four key codes: Z, Shift, comma, Space; decoded in `tests/m4a.test.mjs`); no data is copied. Progress, remapping, gamepad, autofire and settings are new code for this project (GPL-2.0-only). The gamepad uses only the browser's Gamepad API.
 
 ## M4B (suspended runs)
-- No new imports. Suspend and resume, the record format, the state check (FNV-1a) and the settings window layout are new code for this project (GPL-2.0-only). Uses only browser storage and the Web Locks API.
+- No new imports. Suspend and resume, the record format, the check values (64-bit FNV-1a, a public-domain algorithm, implemented here) and the settings window layout are new code for this project (GPL-2.0-only). Uses only browser storage and the Web Locks API.
 
 Update this register on each import. See docs/LICENSING.md.

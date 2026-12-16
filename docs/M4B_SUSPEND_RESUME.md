@@ -44,10 +44,27 @@ The second was chosen (`src/shell/suspend.mjs`).
   - every mouse-mode or sensitivity change, with its step;
   - every step's input, run-length coded.
 - **About the run:** the run's identity, start level, whether it began from a saved game, and the assisted (autofire) flag.
-- **A check:** a 64-bit hash of the full game state (`Game.snapshot()` plus the display list) at the moment of suspension, a fingerprint of the game data, and a short summary for the list.
+- **Check values:** the state check (of the full game state, `Game.snapshot()` plus the display list, at the moment of suspension), a fingerprint of the game data, a short summary for the list (level, score, ships, phase), and a checksum of the whole record (`sum`).
+
+**Check values: exact format** (format 2, after the PMO review of 923d994; format 1 records from the first review build are refused as "another version"):
+- **Function:** 64-bit FNV-1a, with offset basis `0xcbf29ce484222325` and prime `0x100000001b3`.
+  - **Input:** the UTF-8 bytes of a text, hashed one byte at a time: xor the byte in, then multiply modulo 2^64.
+  - **Output:** 16 lowercase hex digits.
+  - **Tested against:** the published values for "", "a" and "foobar".
+  - **Why it keeps early differences:** each byte step is one-to-one, so texts that differ early and share a long identical tail still give different values. A test does this with 256 different first characters and a 200 kB shared tail.
+- **What each value covers:**
+  - **`check`:** `JSON.stringify(game.snapshot()) + "|" + JSON.stringify(game.dl)`.
+  - **`dataHash`:** `JSON.stringify(data)`.
+  - **`sum`:** `JSON.stringify` of the record without `sum`, which is always the last field.
+- **Purpose:** these notice accidental damage, a different state or another build. They are **not** a security measure: anyone can edit and re-seal a record.
+- **Bookkeeping must agree with how the run started:**
+  - start level and saved flag against the start;
+  - the assisted flag against the autofire setting recorded with it;
+  - the phase must be one that can be suspended.
+  - After the rebuild, level, score, ships and phase must match the rebuilt game.
 
 **Checked twice:**
-- **Before storing.** A fresh game is rebuilt from the exact JSON about to be stored and must match the live game's hash. Only then is the record written, read back and compared. Only after that does the page leave the game.
+- **Before storing.** A fresh game is rebuilt from the exact JSON about to be stored and must match the live game's state check. Only then is the record written and read back (commit states below). Only a confirmed write leaves the game.
 - **On resume.** The record is validated, the game is rebuilt in slices of 4000 steps with progress shown, and the result must match the stored hash and summary. Otherwise the run is refused and kept.
 
 **Preserved:**
@@ -64,20 +81,29 @@ The second was chosen (`src/shell/suspend.mjs`).
 **Size and speed** (measured in Node):
 - **Size:** 30 minutes of mouse play that changes every step is about 0.5 M characters; 30 minutes of key play about 0.07 M.
 - **Speed:** rebuilding takes about 0.02 ms per step, about 1 s for an hour of play.
-- **Storage limit:** browsers allow roughly 5 M characters per site, shared with everything else. If a write is refused, nothing is lost and the game stays paused.
+- **Storage limit:** browsers allow roughly 5 M characters per site, shared with everything else. If a write is refused, the stored runs are confirmed unchanged and the game stays paused.
 
 ## Persistence semantics
 - **Keys.** `arashi-redux.suspend.v1.arcade` and `arashi-redux.suspend.v1.practice`. Writing or removing them never touches `settings.v6`, `records.v1` (scores and original saved games) or `progress.v1`; a test checks this.
-- **Versioned and validated.** The record has `format: 1`, a mode that must match its key and its start, and a fingerprint of the game data.
+- **Versioned and validated.** The record has `format: 2`, a checksum, a mode that must match its key and its start, and a fingerprint of the game data.
   - Unreadable text, another format, the wrong mode, damage, or a different game data build are each reported in the list in plain words.
   - Such a run cannot be resumed. It is **kept** until it is discarded or replaced, and is never removed silently.
 - **A run is resumed once.** On a successful rebuild, the stored record is removed before play continues, and only if it is still exactly the text that was read. The run then lives only in the page.
   - Ending it (game over, End game, Restart) counts it once in the statistics and the score table, exactly as an uninterrupted game.
   - Closing the page during a resumed run loses it, as with any game in progress. A finished or abandoned run can never come back.
-- **Failures keep the previous state:**
-  - A refused or unverifiable write leaves the old stored run as it was, and keeps the game paused.
-  - A failed restore keeps the record.
-  - Cancel on a confirmation changes nothing.
+- **What a write or removal reports** (`Storage.saveSuspended` and `removeSuspended`). Each says only what it could confirm by reading back:
+
+  | Result | What is confirmed | What the page does |
+  |---|---|---|
+  | stored | the new record reads back exactly | suspend: leave the game |
+  | refused | the write was refused (e.g. storage full) and the old text was read back in place | suspend: stay paused; "the stored runs are unchanged" |
+  | rolled-back | the write went through but did not read back as written; the old text was put back, and that reads back | suspend: stay paused; "unchanged" |
+  | uncertain | neither the write nor a put-back could be confirmed; the slot may hold the new run, the old one or nothing | **suspend: the live run is closed** (it may now be stored, and two playable copies must never exist), with that said plainly; the list then shows whatever the browser holds |
+  | removed / kept / changed / unavailable | gone / still there / not what was shown, so untouched / could not be read, so untouched | resume and discard report it; nothing is played |
+  | uncertain on removal | removal attempted, result unknown | resume: the record is put back if that can be confirmed ("kept"), otherwise "uncertain"; **in both cases the run is not resumed** |
+
+  - **The one loss case:** a write and its put-back both go unconfirmed (storage failing twice in a row). Then a live run can be closed without being stored. Fail-closed was chosen over risking a duplicate.
+- **Failures otherwise keep the previous state.** A failed restore keeps the record. Cancel on a confirmation changes nothing.
 - **Isolation:**
   - Suspending is not ending, so it adds no statistics or scores.
   - Progress keeps its own rules from M4A: Arcade levels completed are written as they happen; Practice never unlocks Arcade starts.
@@ -87,16 +113,32 @@ The second was chosen (`src/shell/suspend.mjs`).
 `localStorage` has no atomic read-modify-write.
 
 **What is guaranteed:**
-- **Suspend and resume go through a Web Lock** (`navigator.locks`, name `arashi-redux.suspend`). Browsers that have it serialise these operations across tabs and windows of the same profile. Current Chrome and Firefox both have it, including on `file:` pages; the browser tests report it.
-  - Two tabs pressing Resume together: exactly one gets the run; the other says there is no suspended run. A browser test does this.
-- **Without Web Locks** (older browsers), resuming still removes the record only if it is unchanged since it was read.
-  - That narrows the race to the moment between reading and removing. It does not close it.
-- **Suspending checks that the slot is still what it was** when the question was asked. If another tab changed it, nothing is written.
+- **Every slot change goes through one lock** (`src/app/suspendops.mjs`): suspend, resume and discard. The lock is a queue within the page and a Web Lock (`navigator.locks`, name `arashi-redux.suspend`) across tabs and windows of the same profile. Current Chrome and Firefox both have Web Locks, including on `file:` pages; the browser tests report it.
+- **Each operation acts only on the record the player was shown.**
+  - Resume and Discard carry the exact stored text that their line in the list showed.
+  - Suspend carries the text that was in the slot when it asked (or found it empty).
+  - Once the lock is held, the slot must still hold that text. Otherwise nothing is done and the player is told: "changed since this list was shown", "no suspended run any more" or "another tab changed it".
+  - So a Resume queued behind another tab cannot take a replacement run it was not invoked for, and a Discard cannot delete one.
+  - Tests cover these cases: two resumptions of one run, a queued resume with a replacement, discard against replacement, discard and resume at once (both orders), suspend with a replacement made meanwhile, and Cancel.
+- **Review links** (`?level`, `?seed`) cannot resume, discard or suspend.
 - **Lists in other tabs update** through the `storage` event.
+
+**Without Web Locks** (older browsers), the in-page queue and the expected-text checks still apply, with each check repeated just before the write or removal. But another tab can still change the slot between this tab's last check and its write. The race is narrowed, not closed. The page does not claim otherwise.
 
 **Not guaranteed:**
 - Two tabs playing different runs can each suspend into the same slot one after the other. The later one replaces the earlier, after its own confirmation.
 - Progress and statistics writes (M4A) are not under the lock; they re-read the stored record before each change.
+
+### While checking or restoring
+A suspend check or a restore can take a moment (a long run, or a lock another tab holds). Meanwhile the panel is modal:
+- **Frozen:** everything except the status line is `inert`, so there are no clicks, focus or keys there. The status line shows progress.
+- **Ignored:**
+  - the keyboard (volume, pause and capture keys; browser shortcuts still work);
+  - settings changes, including scripted ones;
+  - key capture (cancelled);
+  - confirmations, resets, presets, Resume, Discard, End game and Restart.
+- **So nothing can change the paused run or its record** while it is being checked.
+- **Afterwards:** the panel becomes live again with the right buttons enabled. Focus goes to Resume on success, or back to the button that was used if the operation failed.
 
 ## Settings window (owner request during M4B)
 The options window now uses the whole browser window, and its sections flow into as many columns as fit. A long section continues into the next column with its border.
@@ -120,7 +162,7 @@ On screens 30rem wide or less, the window fills the screen and the key table fit
 Settings, labels, their order and keyboard order are unchanged.
 
 ## Tests
-- **Node:** `tests/m4b.test.mjs` (8 tests).
+- **Node:** `tests/m4b.test.mjs` (15 tests: 8 from the first review build, 7 added after the PMO review of 923d994; the additions are listed under "After the PMO review" below).
   - **Input log:** coding round trip; malformed logs refused.
   - **Rebuild at representative moments:** intro, play, spike message, fly-through, the wait after it, a later level, after a ship was lost, after the superzapper.
     - Mouse-mode and sensitivity changes happen during these runs.
@@ -171,14 +213,47 @@ each for Chrome and Firefox.
 
 Results: at the bottom of this file.
 
+### After the PMO review of 923d994
+- **Node (7 added):**
+  - **Fingerprint:** published FNV-1a 64 values; UTF-8 input; 256 different first characters with a 200 kB identical tail all differ.
+  - **Checksum:** it notices changes to start level, saved and assisted flags, phase, score, time, an input, or the sum itself. Re-sealed but inconsistent bookkeeping is refused; a valid but wrong phase is caught by the rebuild.
+  - **Commit states:**
+    - a refused write, and a refused one that cannot even be read back;
+    - a write whose read-back fails, rolled back;
+    - a write followed by unreadable storage, uncertain;
+    - a silently dropped write;
+    - an unconfirmed write into an empty slot, emptied again;
+    - a removal that is kept, uncertain, or not done because the slot was unreadable.
+  - **Resume under one lock:** two resumptions of one run give one game; a resume queued behind the lock does not take a replacement; unreadable records are kept.
+  - **Discard under one lock:** a queued discard leaves a replacement alone; discard and resume at once, in both orders, let exactly one act; a removal that cannot be confirmed is reported as uncertain.
+  - **Suspend under one lock:** a replacement made meanwhile wins; a record that would not rebuild is never written.
+  - **Storage that cannot confirm:**
+    - a resume that cannot confirm removal is kept and not played, or is uncertain and not played;
+    - an unconfirmed suspend is reported as uncertain;
+    - quota is refused, with the old record confirmed in place.
+- **Browser (10 added):**
+  - **Checksum:** a changed record without a matching checksum is reported and cannot be resumed.
+  - **Acting only on the record shown:** Resume and Discard leave a replacement alone; Cancel on Discard changes nothing.
+  - **A restore waiting for a lock held elsewhere:**
+    - the panel is inert while the status stays visible;
+    - volume, settings, key capture, resets and discard change nothing;
+    - once released, the run shown is restored and the panel is live again.
+  - **A suspend waiting for a lock and then refused:** the paused run is unchanged (state check, option changes, sensitivity, steps, volume), and focus returns to Suspend run.
+  - **An unconfirmed write:** reported honestly, and the live run is closed.
+  - **Review links:** Discard is disabled too.
+
 ## Limitations
 - **Real devices.** Not tested by hand, on real gamepads, spinners or trackballs, on Safari, or with a screen reader. Mobile is checked only as a narrow window in desktop Chrome and Firefox. "Several tabs" was tested with two windows of one automated browser profile.
 - **Mid-run resilience.** A resumed run is not stored until it is suspended again. There is no background autosave. A separate, opt-in autosave could be added on the same record format; it is not proposed until the manual flow has been tried.
 - **New builds.** A record made by a build whose rules or data differ cannot be resumed after an update. The record is kept and the reason shown.
+- **Without Web Locks** the cross-tab race is narrowed, not closed (see Several tabs). Chrome and Firefox both have Web Locks.
+- **Storage failing twice in a row.** If both a write and its put-back cannot be confirmed, a live run is closed without being stored, rather than risking two copies (see the commit states).
+- **The checks are not security.** The fingerprint and checksum find accidental damage. They do not stop deliberate editing.
+- **Unconfirmed storage was simulated.** Read-back and removal failures were produced in tests by replacing storage methods, not by a real failing browser.
 
-## Results (2026-12-15)
-- `node --test tests/*.test.mjs` with `ARASHI_UPSTREAM` set: **227 tests, 227 pass** (219 at 5e83453, plus 8 in `tests/m4b.test.mjs`).
+## Results (2026-12-15, after the PMO review of 923d994)
+- `node --test tests/*.test.mjs` with `ARASHI_UPSTREAM` set: **234 tests, 234 pass** (227 at 923d994, plus 7).
 - `node tools/build.mjs --check`: both pages match the sources.
-- Google Chrome 150.0.7871.125: **192 checks passed** (155 at 5e83453, plus 37). Web Locks available; auto-resume exercised; no console problems.
-- Firefox 148.0.2: **190 checks passed** (153 at 5e83453, plus 37). Web Locks available; auto-resume exercised; no console problems.
-- The new settings window is also in `docs/evidence/m4b/*-40-settings-window.png`.
+- Google Chrome 150.0.7871.125: **202 checks passed** (192 at 923d994, plus 10). Web Locks available; auto-resume exercised; no console problems.
+- Firefox 148.0.2: **200 checks passed** (190 at 923d994, plus 10). Web Locks available; auto-resume exercised; no console problems.
+- Screenshots in `docs/evidence/m4b/` were retaken from this run. The layout is unchanged; the settings window is in `*-40-settings-window.png`.
