@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { M6A_SEQUENCES } from '../src/lab/m6a-scenes.mjs';
+import { studyStep, studyClosedPaths, STUDY_DEFAULTS } from '../src/render/fx/redux-study.mjs';
+import { ReduxStudySession } from '../src/lab/redux-study.mjs';
+import { build } from '../tools/build.mjs';
+const data=JSON.parse(readFileSync(new URL('../src/data/arashi-data.json',import.meta.url)));
+test('every replay stays identical with and without instrumentation',()=>{
+  const kinds=new Set();let crackCount=0,impactCount=0,breakCount=0;
+  for(const seq of Object.values(M6A_SEQUENCES)){
+    const a=seq.make(data),b=seq.make(data);
+    for(let t=0;t<seq.steps;t++){
+      a.step();const trace=studyStep(b);
+      assert.deepEqual(b.game.snapshot(),a.game.snapshot());
+      assert.deepEqual(b.game.dl,a.game.dl);
+      assert.deepEqual(b.game.events,a.game.events);
+      assert.deepEqual(b.game.sounds,a.game.sounds);
+      for(const d of trace.actors){
+        kinds.add(d.kind);
+        assert.deepEqual(d.lines,b.game.dl.lines.slice(d.start,d.end));
+        assert.equal(Object.hasOwn(b.game,'drawFlipper'),false);
+      }
+      crackCount+=trace.births.filter(e=>e.kind==='crack').length;
+      impactCount+=trace.births.filter(e=>e.kind==='impact').length;
+      breakCount+=trace.breaks.length;
+    }
+  }
+  for(const k of ['Flipper','Tanker','Spiker','Fuseball','Pulsar','Plasma','Player','Shot'])assert(kinds.has(k),k);
+  assert(crackCount>0);assert(impactCount>0);assert(breakCount>0);
+});
+test('closed polygons use only actual closed outlines',()=>{
+  const triangle=[0,0,5,0,1,5,0,3,3,1,3,3,0,0,1];
+  assert.equal(studyClosedPaths(triangle).length,1);
+  assert.equal(studyClosedPaths(triangle.slice(0,10)).length,0);
+});
+test('seeking reproduces the same effect history and raw state',()=>{
+  const s=new ReduxStudySession(data,'d131-zap-dense');s.seek(147);
+  const snap=JSON.stringify({game:s.game.snapshot(),trace:s.trace,sparks:s.renderers.A.particles,trails:s.renderers.D.trail});
+  s.seek(12);s.seek(147);
+  assert.equal(JSON.stringify({game:s.game.snapshot(),trace:s.trace,sparks:s.renderers.A.particles,trails:s.renderers.D.trail}),snap);
+});
+test('owner-approved lab defaults',()=>{
+  assert.deepEqual([STUDY_DEFAULTS.energy,STUDY_DEFAULTS.lines,STUDY_DEFAULTS.surfaces,STUDY_DEFAULTS.halo,STUDY_DEFAULTS.activity],[95,125,135,50,70]);
+  for(const k of ['lane','object','details','motion','depthWeight','rimAlerts','enemyAnim','hitFeedback','evolve'])assert.equal(STUDY_DEFAULTS[k],true);
+  assert.deepEqual([STUDY_DEFAULTS.shot,STUDY_DEFAULTS.debris,STUDY_DEFAULTS.trails],['streak','spray','long']);
+});
+test('standalone study and previous lab match build',()=>{
+  for(const name of ['dist/redux-study.html','dist/m6a-lab.html'])assert.equal(build(name),readFileSync(new URL('../'+name,import.meta.url),'utf8'));
+});
