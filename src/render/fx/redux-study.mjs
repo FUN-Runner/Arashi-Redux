@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Review-only material and debris study. The replay driver owns every game rule.
 // Instrument the existing drawing boundary only during a step; no production hooks.
-import { DEPTH } from '../../core/grid.mjs';
+import { DEPTH, STARTDEPTH, ZOOMDEPTH } from '../../core/grid.mjs';
 import { COLOR_BG1, COLOR_BG2 } from '../../core/game.mjs';
 import { collectScene, screenPalette, viewport, css } from '../scene.mjs';
 import { VectorFieldRenderer } from './vectorfield.mjs';
@@ -16,7 +16,7 @@ export const STUDY_DEFAULTS = Object.freeze({
   depthWeight: true, rimAlerts: true, enemyAnim: true, hitFeedback: true, evolve: true,
   shot: 'streak', debris: 'spray', trails: 'subtle', enemyDesign: 'redux', enemyStyle: 'class', enemyAccent: 70,
   particleDepth: 'screen', particleSpeed: 100, particleLife: 100, particleSize: 100, particleSpin: 100,
-  background: 'black', backgroundStrength: 45, hud: 'original', scoreFeedback: 'off', reduced: false,
+  background: 'black', backgroundStrength: 45, transitionStars: 'streaks', starStreak: 65, hud: 'original', scoreFeedback: 'off', reduced: false,
 });
 const STUDY_METHODS = {
   drawFlipper: 'Flipper', drawTanker: 'Tanker', drawSpiker: 'Spiker',
@@ -27,7 +27,7 @@ const STUDY_METHODS = {
 // Capture exact method, arguments, and emitted line/spot ranges. Ignore nested
 // drawing in debris update: a Pulsar-shaped crack is not a live Pulsar.
 export function studyStep(driver) {
-  const g = driver.game, actors = [], births = [], restored = [], breaks = [];
+  const g = driver.game, actors = [], births = [], restored = [], breaks = [], fields = [], starfields = [];
   let depth = 0, debris = 0;
   function wrap(name, fn) {
     const original = g[name], own = Object.hasOwn(g, name);
@@ -43,6 +43,34 @@ export function studyStep(driver) {
       if (top) actors.push({ kind, args: args.slice(), start, end: this.dl.lines.length,
         spot, spotEnd: this.dl.spots.length, lines: this.dl.lines.slice(start) });
     }
+  });
+  // Observe the geometry while it is drawn, before the step moves the distance
+  // or swaps the level/grid at the end of a fly-through. Never classify by colour.
+  for(const method of ['fieldRide','flyGrid'])wrap(method,function(orig,args){
+    const start=this.dl.lines.length, grid=this.grid, n=grid.numsegs, wraps=!!grid.wraps;
+    const fly=method==='flyGrid',farDepth=fly?DEPTH-this.hero.flydepth:this.fieldDistance+DEPTH;
+    const nearDepth=fly?Math.max(ZOOMDEPTH,Math.trunc((farDepth-DEPTH)/3)):this.fieldDistance;
+    const fieldRGB=fxRgb(screenPalette(this)[fly?this.flyField:COLOR_BG2]), heroRGB=this.level.shColor?fxRgb(screenPalette(this)[this.level.shColor[0]]):fieldRGB;
+    const lane=fly?this.hero.lane:-1;
+    const r=orig.apply(this,args);
+    const end=this.dl.lines.length,lines=this.dl.lines.slice(start,end);
+    const borderCount=fly?n+(wraps?0:1):n+1;
+    if(lines.length===5*(borderCount+2*n+(fly&&!wraps?2:0))){
+      const borders=[];
+      for(let i=0;i<borderCount;i++){
+        const j=fly?borderCount-1-i:i,k=j*5;
+        borders.push({near:lines.slice(k,k+2),far:lines.slice(k+2,k+4),color:lines[k+4]});
+      }
+      if(fly&&wraps)borders.push(borders[0]);
+      fields.push({method,start,end,lines,n,wraps,borders,nearDepth,farDepth,fieldRGB,heroRGB,lane});
+    }
+    return r;
+  });
+  wrap('rideStars',function(orig,args){
+    const start=this.dl.spots.length,r=orig.apply(this,args),end=this.dl.spots.length;
+    const center=[(this.grid.frame.right>>1)+this.starTwist[0],(this.grid.frame.bottom>>1)+this.starTwist[1]];
+    starfields.push({start,end,center,spots:this.dl.spots.slice(start,end)});
+    return r;
   });
   wrap('updateCracks', function (orig, args) {
     debris++; try { return orig.apply(this, args); } finally { debris--; }
@@ -64,7 +92,27 @@ export function studyStep(driver) {
     return r;
   });
   try { driver.step(); } finally { for (const restore of restored.reverse()) restore(); }
-  return { actors, births, breaks, frame: g.frameCounter };
+  return { actors, births, breaks, fields, starfields, frame: g.frameCounter };
+}
+
+// M6A's only initial window in intro is an already rendered starfield. All its
+// spots are travel stars. Subsequent frames use the exact traced method ranges.
+export function studyInitialTrace(g){
+  const trace={actors:[],births:[],breaks:[],fields:[],starfields:[],frame:g.frameCounter};
+  if(g.phase==='intro'&&g.dl.lines.length===0&&g.dl.spots.length){
+    trace.starfields.push({start:0,end:g.dl.spots.length,center:[(g.grid.frame.right>>1)+g.starTwist[0],(g.grid.frame.bottom>>1)+g.starTwist[1]],spots:g.dl.spots.slice()});
+  }
+  return trace;
+}
+
+// Project a fractional distance along a real emitted border, with the same
+// perspective progression as the tube. Its endpoints are preserved exactly.
+export function studyTransitionPoint(field,i,fraction){
+  const b=field.borders[i],z0=STARTDEPTH+field.nearDepth,z1=STARTDEPTH+field.farDepth;
+  if(fraction<=0)return b.near.slice();if(fraction>=1)return b.far.slice();
+  const z=z0+(z1-z0)*fraction;
+  const t=z1===z0?fraction:fxClamp((1/z0-1/z)/(1/z0-1/z1),0,1);
+  return [b.near[0]+(b.far[0]-b.near[0])*t,b.near[1]+(b.far[1]-b.near[1])*t];
 }
 
 function studyLine(ctx, a, b, color, width) {
@@ -255,46 +303,77 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
       grad.addColorStop(0,fxCss(far,.12*bg));grad.addColorStop(1,'#000');ctx.fillStyle=grad;ctx.fillRect(0,0,640,480);
       if(o.background==='stars') { const r=fxRandom(713);for(let i=0;i<90;i++){const x=r()*640,y=r()*480;ctx.fillStyle=fxCss(near,.10*bg+r()*.16*bg);ctx.fillRect(x,y,1,1);} }
     }
-    if(grid&&g.fieldVisible) {
-      const point=(i,d)=>[grid.x[i][d],grid.y[i][d]], n=grid.numsegs;
+    const moving=trace.fields?.at(-1), movingRanges=new Set(), travelSpots=new Set();
+    // The star tunnel is a real game layer even when the decorative background is black.
+    // Keep its emitted heads exactly in place, add a short radial streak towards the
+    // actual travelling vanishing point. No artificial new objects or full-screen flash.
+    for(const stars of trace.starfields||[])for(let j=0;j<stars.spots.length;j+=3){
+      travelSpots.add(stars.start+j);
+      const x=stars.spots[j],y=stars.spots[j+1],color=stars.spots[j+2],brightness=fxClamp(1-color/7,.12,1);
+      const tint=studyMix(far,near,brightness),radius=Math.hypot(x-stars.center[0],y-stars.center[1]);
+      const strength=Math.pow(brightness,.76)*(.8+.2*Math.min(energy,1));
+      const length=o.transitionStars==='streaks'&&!o.reduced&&animated?Math.min(30,radius*.16*Math.sqrt(brightness))*(o.starStreak/100):0;
+      if(length>1&&radius>0){
+        const tail=[x-(x-stars.center[0])/radius*length,y-(y-stars.center[1])/radius*length];
+        const grad=ctx.createLinearGradient(...tail,x,y);grad.addColorStop(0,fxCss(tint,0));grad.addColorStop(1,fxCss(tint,strength*.75));
+        if(halo)studyLine(ctx,tail,[x,y],fxCss(tint,strength*.12*halo),Math.max(px,2.7));
+        studyLine(ctx,tail,[x,y],grad,Math.max(px,.8+brightness*.7));
+      }
+      const size=Math.max(px,1+brightness*1.6);
+      ctx.fillStyle=fxCss(fxHot(tint,brightness*.55),strength);ctx.fillRect(x-size/2,y-size/2,size,size);
+    }
+    if(moving||grid&&g.fieldVisible) {
+      if(moving)for(let i=moving.start;i<moving.end;i+=5)movingRanges.add(i);
+      const point=moving?(i,d)=>studyTransitionPoint(moving,i,d/DEPTH):(i,d)=>[grid.x[i][d],grid.y[i][d]];
+      const n=moving?moving.n:grid.numsegs, wraps=moving?moving.wraps:!!grid.wraps;
+      const missing=i=>!moving&&g.hero.lanemissing[i];
+      const travelLight=moving?fxClamp(Math.sqrt(STARTDEPTH/(STARTDEPTH+Math.max(0,moving.nearDepth))),.3,1):1;
+      const fieldLW=lw*(.55+.45*travelLight);
+      const stageMix=moving&&o.palette==='original'?studyMix(moving.fieldRGB,cool,.38):mix;
+      const stageNear=moving&&o.palette==='original'?studyMix(stageMix,[78,255,224],evolving):near;
+      const stageFar=moving&&o.palette==='original'?studyMix(stageMix,[131,61,255],.58):far;
       for(let i=0;i<n;i++){
         const a=point(i,0),b=point(i+1,0),c=point(i+1,DEPTH),d=point(i,DEPTH);
-        const danger=!!g.hero.lanestat[i], shots=live.filter(x=>x.args[0]===i).length;
-        const hit=this.recent.reduce((m,e)=>e.lane===i?Math.max(m,1-e.age/16):m,0);
-        const active=o.surfaceMode==='reactive'?(shots*.16+hit*.7+(i===g.hero.lane?.24:0))*activity:o.surfaceMode==='flowing'&&animated?(1+Math.sin(t*2+i*.71))*.22*activity:0;
-        const zap=o.reduced?0:Math.max(0,1-this.zapAge/5)*.35;
+        const danger=!moving&&!!g.hero.lanestat[i], shots=live.filter(x=>x.args[0]===i).length;
+        const hit=moving?0:this.recent.reduce((m,e)=>e.lane===i?Math.max(m,1-e.age/16):m,0);
+        const active=o.surfaceMode==='reactive'?(shots*.16+hit*.7+(i===(moving?moving.lane:g.hero.lane)?.24:0))*activity:o.surfaceMode==='flowing'&&animated?(1+Math.sin(t*2+i*.71))*.22*activity:0;
+        const zap=o.reduced||moving?0:Math.max(0,1-this.zapAge/5)*.35;
         const brightness=fxClamp(active+zap,0,1), face=style==='B';
-        const laneNear=spectrum?studyMix(near,i%3===0?[48,245,220]:i%3===1?[66,105,255]:[130,64,255],style==='C'?.28:.48):near;
-        const laneFar=spectrum?studyMix(far,i%2?[196,42,255]:[95,36,255],.25):far;
-        if(o.lane && !g.hero.lanemissing[i]){
+        const laneNear=spectrum?studyMix(stageNear,i%3===0?[48,245,220]:i%3===1?[66,105,255]:[130,64,255],style==='C'?.28:.48):stageNear;
+        const laneFar=spectrum?studyMix(stageFar,i%2?[196,42,255]:[95,36,255],.25):stageFar;
+        if(o.lane && !missing(i)){
           const grad=ctx.createLinearGradient((a[0]+b[0])/2,(a[1]+b[1])/2,(c[0]+d[0])/2+.001,(c[1]+d[1])/2+.001);
           const base=face?.27:style==='A'?.085:.045;
-          grad.addColorStop(0,fxCss(laneNear,Math.min(.46,(base+brightness*.20)*material*energy)));
-          grad.addColorStop(.38,fxCss(laneNear,Math.min(.24,(base*.60+brightness*.12)*material*energy)));
-          grad.addColorStop(1,fxCss(laneFar,.045*material));
+          grad.addColorStop(0,fxCss(laneNear,Math.min(.46,(base+brightness*.20)*material*energy)*travelLight));
+          grad.addColorStop(.38,fxCss(laneNear,Math.min(.24,(base*.60+brightness*.12)*material*energy)*travelLight));
+          grad.addColorStop(1,fxCss(laneFar,.045*material*travelLight));
           studyPoly(ctx,[a,b,c,d]);ctx.fillStyle=grad;ctx.fill();
         }
-        if(o.details&&(style==='B'||style==='C')&&!g.hero.lanemissing[i]){
-          for(const dep of [15,40,78]){const p=point(i,dep),q=point(i+1,dep);studyLine(ctx,p,q,fxCss(laneFar,(style==='C'?.27:.17)*energy),Math.max(px*.65,.6));}
+        if(o.details&&(style==='B'||style==='C')&&!missing(i)){
+          for(const dep of [15,40,78]){const p=point(i,dep),q=point(i+1,dep);studyLine(ctx,p,q,fxCss(laneFar,(style==='C'?.27:.17)*energy*travelLight),Math.max(px*.65,.6));}
         }
         // Exact borders, with a near/far gradient and a narrow luminous core.
         const grad=ctx.createLinearGradient(a[0],a[1],d[0]+.001,d[1]+.001);
-        grad.addColorStop(0,fxCss(laneNear,.96));grad.addColorStop(.48,fxCss(studyMix(laneNear,laneFar,.48),.85));grad.addColorStop(1,fxCss(laneFar,.78));
-        if(halo&&energy)studyLine(ctx,a,d,fxCss(laneNear,.09*halo*energy),lw+3);
-        if(o.depthWeight) {const mid=point(i,24);studyLine(ctx,a,mid,grad,lw*1.25);studyLine(ctx,mid,d,grad,Math.max(px,lw*.68));}
-        else studyLine(ctx,a,d,grad,lw);
-        if(!g.hero.lanemissing[i]){
-          if(halo&&energy)studyLine(ctx,a,b,fxCss(laneNear,.28*halo*energy),lw+(style==='C'?8:5));
-          studyLine(ctx,a,b,fxCss(laneNear,.95),lw*(style==='C'?3.2:2.2));
-          studyLine(ctx,a,b,fxCss(fxHot(laneNear,style==='C'?.55:.35),.96),Math.max(px,lw*.85));
-          if(style==='C'&&o.details){const p=[a[0]*.88+b[0]*.12,a[1]*.88+b[1]*.12],q=[a[0]*.12+b[0]*.88,a[1]*.12+b[1]*.88];studyLine(ctx,p,q,fxCss(fxHot(laneNear,.65),.94),lw*.7);}
-          studyLine(ctx,d,c,fxCss(laneFar,.75),Math.max(px,lw*.75));
+        grad.addColorStop(0,fxCss(laneNear,.96*travelLight));grad.addColorStop(.48,fxCss(studyMix(laneNear,laneFar,.48),.85*travelLight));grad.addColorStop(1,fxCss(laneFar,.78*travelLight));
+        if(halo&&energy)studyLine(ctx,a,d,fxCss(laneNear,.09*halo*energy*travelLight),fieldLW+3);
+        if(o.depthWeight) {const mid=point(i,24);studyLine(ctx,a,mid,grad,fieldLW*1.25);studyLine(ctx,mid,d,grad,Math.max(px,fieldLW*.68));}
+        else studyLine(ctx,a,d,grad,fieldLW);
+        if(moving?.method==='flyGrid'&&(i===moving.lane||i===moving.lane+1||(wraps&&i===0&&moving.lane===n-1)))studyLine(ctx,a,d,fxCss(fxHot(moving.heroRGB,.25),.85),Math.max(px,fieldLW*.85));
+        if(!missing(i)){
+          if(halo&&energy)studyLine(ctx,a,b,fxCss(laneNear,.28*halo*energy*travelLight),fieldLW+(style==='C'?8:5));
+          studyLine(ctx,a,b,fxCss(laneNear,.95*travelLight),fieldLW*(style==='C'?3.2:2.2));
+          studyLine(ctx,a,b,fxCss(fxHot(laneNear,style==='C'?.55:.35),.96*travelLight),Math.max(px,fieldLW*.85));
+          if(style==='C'&&o.details){const p=[a[0]*.88+b[0]*.12,a[1]*.88+b[1]*.12],q=[a[0]*.12+b[0]*.88,a[1]*.12+b[1]*.88];studyLine(ctx,p,q,fxCss(fxHot(laneNear,.65),.94*travelLight),fieldLW*.7);}
+          studyLine(ctx,d,c,fxCss(laneFar,.75*travelLight),Math.max(px,fieldLW*.75));
           if(o.hitFeedback&&zap)studyLine(ctx,a,b,fxCss(fxHot(laneNear,.65),zap),lw*2.4);
-          if(o.hitFeedback&&hit)studyLine(ctx,a,b,fxCss(fxHot(near,.6),Math.min(.9,hit*energy)),lw*1.9);
+          if(o.hitFeedback&&hit)studyLine(ctx,a,b,fxCss(fxHot(stageNear,.6),Math.min(.9,hit*energy)),lw*1.9);
           if(o.rimAlerts&&danger){const p=[a[0]*.72+b[0]*.28,a[1]*.72+b[1]*.28],q=[a[0]*.28+b[0]*.72,a[1]*.28+b[1]*.72];studyLine(ctx,p,q,'#ffae64',lw*1.9);}
         }
       }
-      if(!grid.wraps)studyLine(ctx,point(n,0),point(n,DEPTH),fxCss(near,.8),lw);
+      if(!wraps){
+        studyLine(ctx,point(n,0),point(n,DEPTH),fxCss(stageNear,.8*travelLight),fieldLW);
+        if(moving?.method==='flyGrid'&&moving.lane===n-1)studyLine(ctx,point(n,0),point(n,DEPTH),fxCss(fxHot(moving.heroRGB,.25),.85),Math.max(px,fieldLW*.85));
+      }
     }else this.strokeList(ctx,parts.field,colors[COLOR_BG2],lw,px);
     // Original geometry fragments and explosion events drive irregular particles, never rings.
     if(o.debris!=='off'&&!o.reduced)for(const p of this.particles){
@@ -320,7 +399,7 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
       if(o.shot==='streak'){const dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy)||1,w=1.8;studyPoly(ctx,[p,[q[0]-dy/len*w,q[1]+dx/len*w],[q[0]+dy/len*w,q[1]-dx/len*w]]);ctx.fillStyle=grad;ctx.fill();}
       else studyLine(ctx,p,q,grad,lw*2.1);
     }
-    const replaced=new Set(),models=[];
+    const replaced=new Set(movingRanges),models=[];
     for(const a of trace.actors){
       if(!a.lines.length||a.kind==='Shot')continue;
       if(o.enemyDesign==='redux'){
@@ -368,7 +447,7 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
     for(const [color,l] of remaining)this.strokeList(ctx,l,colors[color],lw,px);
     // A small hot core makes real objects legible even where the original palette is very dark.
     for(const a of trace.actors)if(!replaced.has(a.start))for(let i=0;i<a.lines.length;i+=5){const col=rgb[a.lines[i+4]];studyLine(ctx,a.lines.slice(i,i+2),a.lines.slice(i+2,i+4),fxCss(fxHot(col,.37)),Math.max(px,lw*.69));}
-    for(let i=0;i<s.spots.length;i+=3){const x=s.spots[i],y=s.spots[i+1];ctx.fillStyle=colors[s.spots[i+2]];ctx.fillRect(x-1.5,y-.5,3,1);ctx.fillRect(x-.5,y-1.5,1,3);}
+    for(let i=0;i<s.spots.length;i+=3){if(travelSpots.has(i))continue;const x=s.spots[i],y=s.spots[i+1];ctx.fillStyle=colors[s.spots[i+2]];ctx.fillRect(x-1.5,y-.5,3,1);ctx.fillRect(x-.5,y-1.5,1,3);}
     for(let i=0;i<s.pixels.length;i+=3){ctx.fillStyle=colors[s.pixels[i+2]];ctx.fillRect(s.pixels[i]-.5,s.pixels[i+1]-.5,1,1);}
     for(const [color,l] of parts.hud)this.strokeList(ctx,l,colors[color],Math.max(px,o.hud==='bright'?1.5:1),px,'square');
     if(o.scoreFeedback==='on'&&this.scoreTick!==undefined&&g.frameCounter-this.scoreTick<12){ctx.font='12px monospace';ctx.fillStyle='#9dfce6';ctx.fillText('SCORE ↑',16,100);}
