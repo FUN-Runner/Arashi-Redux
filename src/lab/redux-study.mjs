@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { M6A_SEQUENCES } from './m6a-scenes.mjs';
 import { Display } from '../render/display.mjs';
-import { studyStep, ReduxStudyRenderer, STUDY_DEFAULTS, STUDY_LOOKS } from '../render/fx/redux-study.mjs';
+import { studyStep, studyInitialTrace, ReduxStudyRenderer, STUDY_DEFAULTS, STUDY_LOOKS } from '../render/fx/redux-study.mjs';
 
 export class ReduxStudySession {
   constructor(data,name) { this.data=data;this.name=name;this.reset(); }
   reset() {
     this.driver=M6A_SEQUENCES[this.name].make(this.data);this.stepNumber=0;
-    this.trace={actors:[],births:[],breaks:[],frame:this.driver.game.frameCounter};
+    this.trace=studyInitialTrace(this.driver.game);
     this.renderers=Object.fromEntries(Object.keys(STUDY_LOOKS).map(k=>[k,new ReduxStudyRenderer(k)]));
     this.reference=new Display();this.reference.configure({look:'classic',background:'dynamic'});
   }
@@ -39,6 +39,9 @@ const STUDY_SECTIONS=[
   ['Fragment study',[
     ['particleDepth','Debris response',[['screen','Screen-space'],['depth','Depth-scaled motion']]],['particleSpeed','Fragment speed',25,175],['particleLife','Fragment life',25,175],
     ['particleSize','Fragment size',25,175],['particleSpin','Fragment spin',0,175],
+  ]],
+  ['Transitions',[
+    ['transitionStars','Transition stars',[['streaks','Spectral streaks'],['points','Luminous points']]],['starStreak','Travel streak length',0,100],
   ]],
   ['Background & HUD',[
     ['background','Background',[['black','Black'],['depth','Subtle depth'],['stars','Sparse stars']]],['backgroundStrength','Background strength',0,100],
