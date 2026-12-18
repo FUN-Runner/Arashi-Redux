@@ -33,6 +33,7 @@ const STUDY_SECTIONS=[
     ['hitFeedback','Contact edge highlight'],['evolve','Evolving field colours'],
   ]],
   ['Enemy treatments',[
+    ['enemyDesign','Enemy silhouettes',[['redux','New Redux chassis'],['original','Original silhouettes']]],
     ['enemyStyle','Enemy materials',[['original','Original palette'],['class','Class-specific accents'],['faceted','Faceted armour'],['vertices','Illuminated vertices']]],['enemyAccent','Accent strength',0,100],
   ]],
   ['Fragment study',[
@@ -46,7 +47,7 @@ const STUDY_SECTIONS=[
   ['Archived approved effects',[
     ['shot','Player fire',[['original','Original spots'],['streak','Tapered streak'],['short','Short tracer']]],
     ['debris','Destruction',[['off','Original only'],['spray','Fine vector spray'],['coarse','Coarse fragments']]],
-    ['trails','Ship trails',[['off','Off'],['short','Short'],['long','Extended']]],
+    ['trails','Ship trails',[['off','Off'],['subtle','Subtle (default)'],['long','Extended (muted)']]],
   ]],
 ];
 export function startReduxStudy(data,win){
@@ -81,15 +82,23 @@ export function startReduxStudy(data,win){
   for(const [k,seq] of Object.entries(M6A_SEQUENCES)){const el=doc.createElement('option');el.value=k;el.textContent=seq.label;$('scene').append(el);}
   $('scene').value=name;
   const panels=new Map();
-  for(const [key,label] of Object.entries({classic:'Classic · approved reference',...STUDY_LOOKS})){
-    const article=doc.createElement('article'), header=doc.createElement('h2'), canvas=doc.createElement('canvas');header.textContent=key==='classic'?label:key+' · '+label;
-    canvas.width=960;canvas.height=720;canvas.setAttribute('aria-label',header.textContent);article.dataset.look=key;article.append(header,canvas);$('views').append(article);panels.set(key,{article,ctx:canvas.getContext('2d')});
+  for(const [key,label] of Object.entries({classic:'Classic · approved reference',old:'Original silhouettes',...STUDY_LOOKS})){
+    const article=doc.createElement('article'), header=doc.createElement('h2'), canvas=doc.createElement('canvas');header.textContent=key==='classic'||key==='old'?label:key+' · '+label;
+    canvas.width=960;canvas.height=720;canvas.setAttribute('aria-label',header.textContent);article.dataset.look=key;article.append(header,canvas);$('views').append(article);panels.set(key,{article,header,ctx:canvas.getContext('2d')});
   }
   let playing=false,speed=1,prior=0,acc=0;
   function paint(){
     const mode=$('view').value;
-    for(const [key,p] of panels){p.article.hidden=!(mode==='all'||mode==='compare'&&key!=='classic'||mode===key||mode==='pair'&&['classic',$('pair').value].includes(key));if(!p.article.hidden)session.draw(key,p.ctx,options);}
-    $('views').classList.toggle('single',!['all','compare','pair'].includes(mode));$('pair').hidden=mode!=='pair';
+    const pair=$('pair').value;
+    for(const [key,p] of panels){
+      const normal=key!=='old';
+      p.article.hidden=!(mode==='all'&&normal||mode==='compare'&&normal&&key!=='classic'||mode===key||mode==='pair'&&['classic',pair].includes(key)||mode==='enemyPair'&&['old',pair].includes(key));
+      if(!p.article.hidden){
+        if(key==='old'){p.header.textContent=pair+' · Original silhouettes';session.draw(pair,p.ctx,{...options,enemyDesign:'original'});}
+        else {if(key!=='classic')p.header.textContent=key+' · '+STUDY_LOOKS[key]+(mode==='enemyPair'?' · New silhouettes':'');session.draw(key,p.ctx,mode==='enemyPair'?{...options,enemyDesign:'redux'}:options);}
+      }
+    }
+    $('views').classList.toggle('single',!['all','compare','pair','enemyPair'].includes(mode));$('views').classList.toggle('triple',mode==='compare');$('pair').hidden=!['pair','enemyPair'].includes(mode);
     $('timeline').max=session.max;$('timeline').value=session.stepNumber;
     $('time').textContent=(session.stepNumber/20.05).toFixed(2)+' s / '+(session.max/20.05).toFixed(2)+' s';
     $('source').textContent=M6A_SEQUENCES[name].source;
