@@ -3,8 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { M6A_SEQUENCES } from '../src/lab/m6a-scenes.mjs';
-import { studyStep, studyClosedPaths, studyEnemyModel, STUDY_DEFAULTS, STUDY_LOOKS, STUDY_TRAIL_MODES, STUDY_ENEMY_KINDS } from '../src/render/fx/redux-study.mjs';
+import { studyStep, studyTransitionPoint, studyClosedPaths, studyEnemyModel, STUDY_DEFAULTS, STUDY_LOOKS, STUDY_TRAIL_MODES, STUDY_ENEMY_KINDS } from '../src/render/fx/redux-study.mjs';
 import { ReduxStudySession } from '../src/lab/redux-study.mjs';
+import { DEPTH } from '../src/core/grid.mjs';
 import { build } from '../tools/build.mjs';
 const data=JSON.parse(readFileSync(new URL('../src/data/arashi-data.json',import.meta.url)));
 test('every replay stays identical with and without instrumentation',()=>{
@@ -79,4 +80,40 @@ test('D removed; redesigned silhouettes and muted, short trails are the defaults
   assert(STUDY_TRAIL_MODES.subtle.life<=4);
   assert(STUDY_TRAIL_MODES.subtle.alpha<.06);
   assert(STUDY_TRAIL_MODES.long.life<=8);
+});
+
+test('travel layers capture the real emitted stars, both moving fields and exact projected borders',()=>{
+  const counts={fieldRide:0,flyGrid:0,stars:0};let arrival=0,oldGridFrame=false;
+  for(const name of ['l1-early','d129-transition']){
+    const s=new ReduxStudySession(data,name);
+    if(name==='l1-early')assert(s.trace.starfields[0].spots.length>0);
+    for(let t=1;t<=s.max;t++){
+      s.advance();const g=s.game;
+      for(const method of ['rideStars','fieldRide','flyGrid'])assert.equal(Object.hasOwn(g,method),false);
+      for(const stars of s.trace.starfields){
+        assert.deepEqual(stars.spots,g.dl.spots.slice(stars.start,stars.end));assert(stars.center.every(Number.isFinite));
+        counts.stars+=stars.spots.length/3;
+      }
+      for(const f of s.trace.fields){
+        counts[f.method]++;
+        if(f.method==='flyGrid'&&g.phase==='intro')oldGridFrame=true;
+        assert.deepEqual(f.lines,g.dl.lines.slice(f.start,f.end));
+        assert.equal(f.borders.length,f.n+1);
+        for(let i=0;i<=f.n;i++){
+          const j=f.method==='flyGrid'?(f.wraps&&i===f.n?f.n-1:f.n-(f.wraps?1:0)-i):i;
+          assert.deepEqual([...f.borders[i].near,...f.borders[i].far],f.lines.slice(j*5,j*5+4));
+          assert.deepEqual(studyTransitionPoint(f,i,0),f.borders[i].near);
+          assert.deepEqual(studyTransitionPoint(f,i,1),f.borders[i].far);
+          assert(studyTransitionPoint(f,i,.4).every(Number.isFinite));
+          if(f.method==='fieldRide'&&f.nearDepth===0){
+            assert.deepEqual(f.borders[i].near,[g.grid.x[i][0],g.grid.y[i][0]]);
+            assert.deepEqual(f.borders[i].far,[g.grid.x[i][DEPTH],g.grid.y[i][DEPTH]]);
+            arrival++;
+          }
+        }
+      }
+    }
+  }
+  assert(counts.fieldRide>50);assert(counts.flyGrid>60);assert(counts.stars>100);assert(arrival>0);assert(oldGridFrame);
+  assert.equal(new ReduxStudySession(data,'l8-zap').trace.starfields.length,0);
 });
