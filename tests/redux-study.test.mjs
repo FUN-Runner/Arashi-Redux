@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { M6A_SEQUENCES } from '../src/lab/m6a-scenes.mjs';
-import { studyStep, studyClosedPaths, STUDY_DEFAULTS } from '../src/render/fx/redux-study.mjs';
+import { studyStep, studyClosedPaths, studyEnemyModel, STUDY_DEFAULTS, STUDY_LOOKS, STUDY_TRAIL_MODES, STUDY_ENEMY_KINDS } from '../src/render/fx/redux-study.mjs';
 import { ReduxStudySession } from '../src/lab/redux-study.mjs';
 import { build } from '../tools/build.mjs';
 const data=JSON.parse(readFileSync(new URL('../src/data/arashi-data.json',import.meta.url)));
@@ -37,15 +37,46 @@ test('closed polygons use only actual closed outlines',()=>{
 });
 test('seeking reproduces the same effect history and raw state',()=>{
   const s=new ReduxStudySession(data,'d131-zap-dense');s.seek(147);
-  const snap=JSON.stringify({game:s.game.snapshot(),trace:s.trace,sparks:s.renderers.A.particles,trails:s.renderers.D.trail});
+  const snap=JSON.stringify({game:s.game.snapshot(),trace:s.trace,sparks:s.renderers.A.particles,trails:s.renderers.C.trail});
   s.seek(12);s.seek(147);
-  assert.equal(JSON.stringify({game:s.game.snapshot(),trace:s.trace,sparks:s.renderers.A.particles,trails:s.renderers.D.trail}),snap);
+  assert.equal(JSON.stringify({game:s.game.snapshot(),trace:s.trace,sparks:s.renderers.A.particles,trails:s.renderers.C.trail}),snap);
 });
 test('owner-approved lab defaults',()=>{
   assert.deepEqual([STUDY_DEFAULTS.energy,STUDY_DEFAULTS.lines,STUDY_DEFAULTS.surfaces,STUDY_DEFAULTS.halo,STUDY_DEFAULTS.activity],[95,125,135,50,70]);
   for(const k of ['lane','object','details','motion','depthWeight','rimAlerts','enemyAnim','hitFeedback','evolve'])assert.equal(STUDY_DEFAULTS[k],true);
-  assert.deepEqual([STUDY_DEFAULTS.shot,STUDY_DEFAULTS.debris,STUDY_DEFAULTS.trails],['streak','spray','long']);
+  assert.deepEqual([STUDY_DEFAULTS.shot,STUDY_DEFAULTS.debris,STUDY_DEFAULTS.trails],['streak','spray','subtle']);
 });
 test('standalone study and previous lab match build',()=>{
   for(const name of ['dist/redux-study.html','dist/m6a-lab.html'])assert.equal(build(name),readFileSync(new URL('../'+name,import.meta.url),'utf8'));
+});
+
+test('all six original enemy draw classes have bespoke finite silhouette models',()=>{
+  const seen=new Set(),variants=new Map();
+  for(const seq of Object.values(M6A_SEQUENCES)){
+    const driver=seq.make(data);
+    for(let t=0;t<seq.steps;t++){
+      const trace=studyStep(driver);
+      for(const actor of trace.actors){
+        const before=JSON.stringify(actor),model=studyEnemyModel(actor,driver.game.grid);
+        assert.equal(JSON.stringify(actor),before);
+        if(!model)continue;
+        assert(STUDY_ENEMY_KINDS.includes(actor.kind));
+        assert(model.parts.length>=2);
+        assert(model.parts.every(p=>p.points.every(q=>q.every(Number.isFinite))));
+        assert(model.center.every(Number.isFinite));
+        if(!seen.has(actor.kind))variants.set(actor.kind,model.parts.map(p=>p.points.length).join(','));
+        seen.add(actor.kind);
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(),[...STUDY_ENEMY_KINDS].sort());
+  assert.equal(new Set(variants.values()).size,6,'each class has a distinct topology');
+});
+test('D removed; redesigned silhouettes and muted, short trails are the defaults',()=>{
+  assert.deepEqual(Object.keys(STUDY_LOOKS),['A','B','C']);
+  assert.equal(STUDY_DEFAULTS.enemyDesign,'redux');
+  assert.equal(STUDY_DEFAULTS.trails,'subtle');
+  assert(STUDY_TRAIL_MODES.subtle.life<=4);
+  assert(STUDY_TRAIL_MODES.subtle.alpha<.06);
+  assert(STUDY_TRAIL_MODES.long.life<=8);
 });
