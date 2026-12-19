@@ -4903,6 +4903,49 @@ class Display {
   }
 }
 
+// ---- src/render/fx/redux-controls.mjs ----
+// SPDX-License-Identifier: GPL-2.0-only
+const STUDY_SECTIONS=[
+  ['Intensity',[
+    ['energy','Effect intensity',0,150],['lines','Line weight',70,170],['surfaces','Surface strength',0,160],['halo','Tight halo',0,100],
+  ]],
+  ['Surfaces',[
+    ['palette','Field colours',[['spectrum','Spectral palette'],['original','Original-led palette']]],
+    ['surfaceMode','Surface behaviour',[['static','Static'],['flowing','Flowing colour'],['reactive','Gameplay reactive']]],
+    ['activity','Surface activity',0,100],['lane','Reactive lane lighting'],['object','Shaded object interiors'],['details','Secondary geometry'],
+    ['motion','Decorative motion'],['depthWeight','Depth-tapered lines'],['rimAlerts','Near-rim danger markers'],['enemyAnim','Animated enemy interiors'],
+    ['hitFeedback','Contact edge highlight'],['evolve','Evolving field colours'],
+  ]],
+  ['Enemy treatments',[
+    ['enemyDesign','Enemy silhouettes',[['redux','New Redux chassis'],['original','Original silhouettes']]],
+    ['enemyStyle','Enemy materials',[['original','Original palette'],['class','Class-specific accents'],['faceted','Faceted armour'],['vertices','Illuminated vertices']]],['enemyAccent','Accent strength',0,100],
+  ]],
+  ['Gameplay effects',[
+    ['playerDesign','Player chassis',[['wing','Swept wing'],['split','Split wing'],['original','Original']]],
+    ['projectileDesign','Enemy plasma',[['dart','Plasma dart'],['orb','Charged core'],['original','Original']]],
+    ['spikeDesign','Spikes',[['needle','Shaded needle'],['line','Highlighted line'],['original','Original']]],
+    ['zapDesign','Superzapper',[['cascade','Lane cascade'],['original','No added cascade']]],
+    ['deathDesign','Ship destruction',[['shards','Fragment burst'],['original','Standard fragments']]],
+    ['shellDesign','Title / menus',[['material','Matched material'],['original','Original treatment']]],
+  ]],
+  ['Fragment study',[
+    ['particleDepth','Debris response',[['screen','Screen-space'],['depth','Depth-scaled motion']]],['particleSpeed','Fragment speed',25,175],['particleLife','Fragment life',25,175],
+    ['particleSize','Fragment size',25,175],['particleSpin','Fragment spin',0,175],
+  ]],
+  ['Transitions',[
+    ['transitionStars','Transition stars',[['streaks','Spectral streaks'],['points','Luminous points']]],['starStreak','Travel streak length',0,100],
+  ]],
+  ['Background & HUD',[
+    ['background','Background',[['black','Black'],['depth','Subtle depth'],['stars','Sparse stars']]],['backgroundStrength','Background strength',0,100],
+    ['hud','HUD strokes',[['original','Original'],['bright','Crisp bold']]],['scoreFeedback','Score feedback',[['off','Off'],['on','Score indicator']]],['reduced','Reduced motion / no added flashes'],
+  ]],
+  ['Archived approved effects',[
+    ['shot','Player fire',[['original','Original spots'],['streak','Tapered streak'],['short','Short tracer']]],
+    ['debris','Destruction',[['off','Original only'],['spray','Fine vector spray'],['coarse','Coarse fragments']]],
+    ['trails','Ship trails',[['off','Off'],['subtle','Subtle (default)'],['long','Extended (muted)']]],
+  ]],
+];
+
 // ---- src/render/fx/vectorfield.mjs ----
 // SPDX-License-Identifier: GPL-2.0-only
 // M6A design lab (issue #22): "Reactive Vector Field", three prototype art directions for a future
@@ -5730,6 +5773,7 @@ const STUDY_DEFAULTS = Object.freeze({
   depthWeight: true, rimAlerts: true, enemyAnim: true, hitFeedback: true, evolve: true,
   shot: 'streak', debris: 'spray', trails: 'subtle', enemyDesign: 'redux', enemyStyle: 'class', enemyAccent: 70,
   particleDepth: 'screen', particleSpeed: 100, particleLife: 100, particleSize: 100, particleSpin: 100,
+  playerDesign:'wing', projectileDesign:'dart', spikeDesign:'needle', zapDesign:'cascade', deathDesign:'shards', shellDesign:'material',
   background: 'black', backgroundStrength: 45, transitionStars: 'streaks', starStreak: 65, hud: 'original', scoreFeedback: 'off', reduced: false,
 });
 const STUDY_METHODS = {
@@ -5741,8 +5785,8 @@ const STUDY_METHODS = {
 // Capture exact method, arguments, and emitted line/spot ranges. Ignore nested
 // drawing in debris update: a Pulsar-shaped crack is not a live Pulsar.
 function studyStep(driver) {
-  const g = driver.game, actors = [], births = [], restored = [], breaks = [], fields = [], starfields = [];
-  let depth = 0, debris = 0;
+  const g = driver.game, actors = [], births = [], restored = [], breaks = [], fields = [], starfields = [], spikeLines = [];
+  let depth = 0, debris = 0, playerBreak = 0;
   function wrap(name, fn) {
     const original = g[name], own = Object.hasOwn(g, name);
     if (typeof original !== 'function') return;
@@ -5786,6 +5830,14 @@ function studyStep(driver) {
     starfields.push({start,end,center,spots:this.dl.spots.slice(start,end)});
     return r;
   });
+  for(const method of ['nukePlayer','crackPlayer'])wrap(method,function(orig,args){
+    playerBreak++;try{return orig.apply(this,args);}finally{playerBreak--;}
+  });
+  wrap('flySpikes',function(orig,args){
+    const start=this.dl.lines.length,r=orig.apply(this,args),end=this.dl.lines.length;
+    for(let j=start;j<end;j+=5)if(this.dl.lines[j+4]===args[0]&&this.spikers.some((sp,i)=>{if(i>=this.grid.numsegs)return false;const lo=DEPTH-this.hero.flydepth,hi=Math.max(ZOOMDEPTH+1,sp.top-this.hero.flydepth);return hi<lo&&this.dl.lines[j]===this.grid.xc[i][lo]&&this.dl.lines[j+1]===this.grid.yc[i][lo]&&this.dl.lines[j+2]===this.grid.xc[i][hi]&&this.dl.lines[j+3]===this.grid.yc[i][hi];}))spikeLines.push({start:j,tip:this.dl.lines.slice(j+2,j+4),base:this.dl.lines.slice(j,j+2),color:args[0]});
+    return r;
+  });
   wrap('updateCracks', function (orig, args) {
     debris++; try { return orig.apply(this, args); } finally { debris--; }
   });
@@ -5797,22 +5849,22 @@ function studyStep(driver) {
   });
   wrap('addCrack', function (orig, args) {
     const n = this.cracks.length, r = orig.apply(this, args);
-    if (this.cracks.length > n) births.push({ kind: 'crack', ...this.cracks.at(-1) });
+    if (this.cracks.length > n) births.push({ kind: 'crack', ...this.cracks.at(-1), player:!!playerBreak });
     return r;
   });
   wrap('vaExplosion', function (orig, args) {
     const n = this.explosions.length, r = orig.apply(this, args);
-    if (this.explosions.length > n) births.push({ kind: 'impact', ...this.explosions.at(-1) });
+    if (this.explosions.length > n) births.push({ kind: 'impact', ...this.explosions.at(-1), player:!!playerBreak });
     return r;
   });
   try { driver.step(); } finally { for (const restore of restored.reverse()) restore(); }
-  return { actors, births, breaks, fields, starfields, frame: g.frameCounter };
+  return { actors, births, breaks, fields, starfields, spikeLines, zap:g.events.includes('ZZSuperZap'), frame: g.frameCounter };
 }
 
 // M6A's only initial window in intro is an already rendered starfield. All its
 // spots are travel stars. Subsequent frames use the exact traced method ranges.
 function studyInitialTrace(g){
-  const trace={actors:[],births:[],breaks:[],fields:[],starfields:[],frame:g.frameCounter};
+  const trace={actors:[],births:[],breaks:[],fields:[],starfields:[],spikeLines:[],zap:false,frame:g.frameCounter};
   if(g.phase==='intro'&&g.dl.lines.length===0&&g.dl.spots.length){
     trace.starfields.push({start:0,end:g.dl.spots.length,center:[(g.grid.frame.right>>1)+g.starTwist[0],(g.grid.frame.bottom>>1)+g.starTwist[1]],spots:g.dl.spots.slice()});
   }
@@ -5858,10 +5910,19 @@ function studyMix(a,b,t) { return a.map((v,i)=>v+(b[i]-v)*t); }
 // local envelope. Open strokes carry motion/charge cues without creating collision geometry.
 const STUDY_ENEMY_KINDS = ['Flipper','Tanker','Spiker','Fuseball','Pulsar','Plasma'];
 const STUDY_TRAIL_MODES = { subtle: {life:4,alpha:.055}, long:{life:8,alpha:.075} };
-function studyModelParts(kind,charge,tankType){
+function studyModelParts(kind,charge,tankType,variant){
   const closed=(points)=>({points,closed:true}), open=(points)=>({points,closed:false});
   const polar=(r,a)=>[r*Math.cos(a),r*Math.sin(a)];
   switch(kind){
+    case 'Player':return variant==='split' ? [
+      closed([[-1,.2],[-.78,-.82],[-.11,-.38],[-.34,.91]]),
+      closed([[1,.2],[.78,-.82],[.11,-.38],[.34,.91]]),
+      closed([[-.18,-.40],[0,-1],[.18,-.40],[0,.32]])
+    ] : [
+      closed([[-1,.27],[-.64,-.18],[0,-1],[.64,-.18],[1,.27],[.62,.78],[0,.45],[-.62,.78]]),
+      closed([[-.19,-.17],[0,-.66],[.19,-.17],[0,.39]]),
+      open([[-.66,.15],[-.24,.46]]),open([[.66,.15],[.24,.46]])
+    ];
     // Twin scissor blades: angular, opposing hooks connected by a small power cell.
     case 'Flipper':return [
       closed([[-1,-.08],[-.76,-.88],[-.12,-1],[-.32,-.28],[-.15,.08],[-.58,.28]]),
@@ -5896,7 +5957,10 @@ function studyModelParts(kind,charge,tankType){
       open([[-.45,0],[-.23,-.09-.50*charge],[0,.12+.60*charge],[.23,-.09-.50*charge],[.45,0]]),
     ];
     // Dart with split fins, pointing along the existing projectile's lane.
-    case 'Plasma':return [
+    case 'Plasma':if(variant==='orb')return [
+      closed([[-.8,0],[-.54,-.7],[0,-1],[.54,-.7],[.8,0],[.54,.7],[0,1],[-.54,.7]]),
+      closed([[-.36,0],[0,-.43],[.36,0],[0,.43]])
+    ];return [
       closed([[-1,0],[-.04,-.48],[.83,-.83],[.53,-.23],[1,0],[.53,.23],[.83,.83],[-.04,.48]]),
       closed([[-.28,0],[.22,-.25],[.55,0],[.22,.25]]),
     ];
@@ -5906,14 +5970,21 @@ function studyModelParts(kind,charge,tankType){
 // Bounds come from real display-list vertices, so depth, mirroring, flips and size
 // stay registered to the actual actor. At distant, collapsed geometry use original
 // vectors instead of inventing a displaced shape.
-function studyEnemyModel(actor,grid){
-  if(!STUDY_ENEMY_KINDS.includes(actor.kind)||actor.lines.length<5)return null;
+function studyEnemyModel(actor,grid,variant='dart'){
+  if(!STUDY_ENEMY_KINDS.includes(actor.kind))return null;
+  return studyFittedModel(actor,grid,variant);
+}
+function studyPlayerModel(actor,variant='wing'){
+  return actor.kind==='Player'&&variant!=='original'?studyFittedModel(actor,null,variant):null;
+}
+function studyFittedModel(actor,grid,variant){
+  if(actor.lines.length<5)return null;
   const args=actor.args, kind=actor.kind;
   let angle=0;
-  if(['Flipper','Tanker','Pulsar'].includes(kind))angle=Math.atan2(args[3],args[2]);
+  if(['Flipper','Tanker','Pulsar','Player'].includes(kind))angle=Math.atan2(args[3],args[2]);
   else if(['Spiker','Fuseball'].includes(kind))angle=args[3]*Math.PI/60;
   else if(kind==='Plasma'&&grid){
-    const [lane,dep]=args,d=Math.min(DEPTH,Math.max(0,dep)),next=Math.min(DEPTH,d+1),prev=Math.max(0,d-1);
+    const [lane,dep]=args,d=Math.min(DEPTH,Math.max(0,dep)),next=Math.min(DEPTH,d+1),prev=Math.max(0,d-1);if(!grid.xc[lane])return null;
     angle=Math.atan2(grid.yc[lane][next]-grid.yc[lane][prev],grid.xc[lane][next]-grid.xc[lane][prev]);
   }
   if(!Number.isFinite(angle))return null;
@@ -5929,7 +6000,7 @@ function studyEnemyModel(actor,grid){
   const rx=Math.max(w,h*.12,.55),ry=Math.max(h,w*.12,.55);
   const convert=p=>{const x=cx+p[0]*rx,y=cy+p[1]*ry;return [x*cos-y*sin,x*sin+y*cos];};
   const charge=kind==='Pulsar'?fxClamp(args[4]/30,0,1):0;
-  return {kind,charge,colors:[...new Set(actor.lines.filter((_,i)=>i%5===4))],center:convert([0,0]),extent:[rx,ry],parts:studyModelParts(kind,charge,args[4]).map(p=>({...p,points:p.points.map(convert)}))};
+  return {kind,charge,colors:[...new Set(actor.lines.filter((_,i)=>i%5===4))],center:convert([0,0]),extent:[rx,ry],parts:studyModelParts(kind,charge,args[4],variant).map(p=>({...p,points:p.points.map(convert)}))};
 }
 function studyDrawModel(ctx,model,baseAccent,o,style,lw,px,energy,material,halo,animated,t,rgb){
   const charge=model.charge,center=model.center;
@@ -5957,6 +6028,41 @@ function studyDrawModel(ctx,model,baseAccent,o,style,lw,px,energy,material,halo,
   }
 }
 
+
+function studySpike(ctx,tip,base,color,lw,px,variant){
+  const dx=base[0]-tip[0],dy=base[1]-tip[1],len=Math.hypot(dx,dy);
+  if(len<1)return;
+  const w=Math.min(2.6,len*.08),nx=-dy/len*w,ny=dx/len*w,c=fxHot(color,.35),shoulder=[tip[0]+dx*.34,tip[1]+dy*.34];
+  studyLine(ctx,tip,base,'#000',lw+3);
+  if(variant==='needle'){
+    studyPoly(ctx,[tip,[shoulder[0]+nx,shoulder[1]+ny],base,[shoulder[0]-nx,shoulder[1]-ny]]);
+    const g=ctx.createLinearGradient(...tip,...base);g.addColorStop(0,fxCss(c,.9));g.addColorStop(.35,fxCss(color,.7));g.addColorStop(1,fxCss(color,.12));ctx.fillStyle=g;ctx.fill();
+  }
+  studyLine(ctx,tip,base,fxCss(c,.94),Math.max(px,lw*.8));
+  ctx.fillStyle=fxCss(fxHot(color,.65));ctx.fillRect(tip[0]-1,tip[1]-1,2,2);
+}
+
+// Only emitted marks receive the selected material; never a full-screen flash.
+function drawStudyShell(ctx,screen,o,style,overlay=null){
+  const scene=collectScene(screen,overlay),v=viewport(ctx.canvas.width,ctx.canvas.height,scene.frame),palette=screenPalette(screen).map(fxRgb);
+  const near=style==='A'?[46,221,252]:style==='B'?[79,124,255]:[255,75,203],far=style==='C'?[125,70,255]:[143,76,250];
+  const lw=Math.max(1/v.scale,o.lines/100),energy=o.energy/100;
+  ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height);
+  ctx.save();ctx.beginPath();ctx.rect(v.ox,v.oy,v.w*v.scale,v.h*v.scale);ctx.clip();ctx.setTransform(v.scale,0,0,v.scale,v.ox,v.oy);ctx.lineCap='round';ctx.lineJoin='round';
+  if(o.background!=='black'){const g=ctx.createRadialGradient(v.w/2,v.h/2,0,v.w/2,v.h/2,Math.max(v.w,v.h)*.74);g.addColorStop(0,fxCss(far,.08*o.backgroundStrength/100));g.addColorStop(1,'#000');ctx.fillStyle=g;ctx.fillRect(0,0,v.w,v.h);}
+  const draw=(map,staticLayer=false)=>{for(const [i,lines] of map){
+    const grad=ctx.createLinearGradient(0,0,v.w,v.h);grad.addColorStop(0,fxCss(studyMix(near,fxHot(palette[i],.4),.45)));grad.addColorStop(1,fxCss(studyMix(far,fxHot(palette[i],.35),.4)));
+    for(let j=0;j<lines.length;j+=4){const a=lines.slice(j,j+2),b=lines.slice(j+2,j+4);
+      if(staticLayer){studyLine(ctx,a,b,fxCss(fxHot(palette[i],.32)),Math.max(1/v.scale,lw*.8));continue;}
+      if(o.halo&&!o.reduced)studyLine(ctx,a,b,fxCss(near,.13*energy*o.halo/100),lw+4);
+      studyLine(ctx,a,b,grad,lw*1.65);studyLine(ctx,a,b,fxCss(fxHot(studyMix(near,palette[i],.5),.57)),Math.max(1/v.scale,lw*.7));
+    }
+  }};
+  draw(scene.staticLines,true);draw(scene.lines);draw(scene.extra);
+  for(const list of [scene.spots,scene.pixels])for(let i=0;i<list.length;i+=3){ctx.fillStyle=fxCss(fxHot(palette[list[i+2]],.48));ctx.fillRect(list[i]-.75,list[i+1]-.75,1.5,1.5);}
+  ctx.restore();
+}
+
 class ReduxStudyRenderer extends VectorFieldRenderer {
   constructor(style) {
     super({treatment:'A'}); this.studyStyle=style; this.particles=[]; this.trail=[]; this.recent=[]; this.lastScore=null;this.lastZaps=null;this.zapAge=99;
@@ -5977,25 +6083,25 @@ class ReduxStudyRenderer extends VectorFieldRenderer {
       this.recent.push({age:0,...loc,x:birth.x,y:birth.y,rgb});
       const source=trace.breaks.find(b=>b.crack.x===birth.x && b.crack.y===birth.y && b.crack.rotation===birth.rotation);
       const count=birth.kind==='crack'?12:8;
-      for(let i=0;i<count;i++) {
+      for(let i=0;i<count+(birth.player?12:0);i++) {
         const r=rand(), angle=source?Math.atan2(source.line[3]-source.line[1],source.line[2]-source.line[0]):rand()*Math.PI*2;
         const pos=source?rand():.5;
         const x=source?source.line[0]+(source.line[2]-source.line[0])*pos:birth.x;
         const y=source?source.line[1]+(source.line[3]-source.line[1])*pos:birth.y;
-        const kick=rand()*Math.PI*2, speed=.7+rand()*3.3;
+        const kick=rand()*Math.PI*2, speed=.7+rand()*3.3+(birth.player&&i>=count?1.8:0);
         this.particles.push({age:0,x,y,vx:(birth.xv||0)*.35+Math.cos(kick)*speed,vy:(birth.yv||0)*.35+Math.sin(kick)*speed,
-          angle:angle+(rand()-.5)*.8,spin:(rand()-.5)*.8,len:1.5+rand()*5,life:9+rand()*15,rgb,depth:loc.d,screenRand:r});
+          angle:angle+(rand()-.5)*.8,spin:(rand()-.5)*.8,len:1.5+rand()*5+(birth.player&&i>=count?3:0),life:9+rand()*15,rgb,depth:loc.d,screenRand:r,playerExtra:!!birth.player&&i>=count});
       }
     }
     if(this.particles.length>1600)this.particles.splice(0,this.particles.length-1600);
-    this.zapAge++;if(this.lastZaps!==null&&g.level.plSuperZaps<this.lastZaps)this.zapAge=0;this.lastZaps=g.level.plSuperZaps;
+    this.zapAge++;if(trace.zap)this.zapAge=0;this.lastZaps=g.level.plSuperZaps;
     this.scoreDelta=this.lastScore===null?0:g.hero.score-this.lastScore;
     this.lastScore=g.hero.score;
     if(this.scoreDelta>0)this.scoreTick=trace.frame;
   }
   drawStudy(ctx,g,trace,o) {
     const style=this.studyStyle, s=collectScene(g), v=viewport(ctx.canvas.width,ctx.canvas.height,s.frame);
-    const palette=screenPalette(g), colors=palette.map(css), rgb=palette.map(fxRgb);
+    const palette=o.displayPalette||screenPalette(g), colors=palette.map(css), rgb=palette.map(fxRgb);
     const px=1/v.scale, t=g.frameCounter/20, energy=o.energy/100, activity=o.activity/100, material=o.surfaces/100;
     const halo=o.halo/100, lw=Math.max(px,o.lines/100), animated=o.motion&&!o.reduced;
     ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
@@ -6051,7 +6157,7 @@ class ReduxStudyRenderer extends VectorFieldRenderer {
         const danger=!moving&&!!g.hero.lanestat[i], shots=live.filter(x=>x.args[0]===i).length;
         const hit=moving?0:this.recent.reduce((m,e)=>e.lane===i?Math.max(m,1-e.age/16):m,0);
         const active=o.surfaceMode==='reactive'?(shots*.16+hit*.7+(i===(moving?moving.lane:g.hero.lane)?.24:0))*activity:o.surfaceMode==='flowing'&&animated?(1+Math.sin(t*2+i*.71))*.22*activity:0;
-        const zap=o.reduced||moving?0:Math.max(0,1-this.zapAge/5)*.35;
+        const zap=o.reduced||moving||o.zapDesign==='original'?0:Math.max(0,1-this.zapAge/5)*.35;
         const brightness=fxClamp(active+zap,0,1), face=style==='B';
         const laneNear=spectrum?studyMix(stageNear,i%3===0?[48,245,220]:i%3===1?[66,105,255]:[130,64,255],style==='C'?.28:.48):stageNear;
         const laneFar=spectrum?studyMix(stageFar,i%2?[196,42,255]:[95,36,255],.25):stageFar;
@@ -6080,6 +6186,10 @@ class ReduxStudyRenderer extends VectorFieldRenderer {
           if(style==='C'&&o.details){const p=[a[0]*.88+b[0]*.12,a[1]*.88+b[1]*.12],q=[a[0]*.12+b[0]*.88,a[1]*.12+b[1]*.88];studyLine(ctx,p,q,fxCss(fxHot(laneNear,.65),.94*travelLight),fieldLW*.7);}
           studyLine(ctx,d,c,fxCss(laneFar,.75*travelLight),Math.max(px,fieldLW*.75));
           if(o.hitFeedback&&zap)studyLine(ctx,a,b,fxCss(fxHot(laneNear,.65),zap),lw*2.4);
+          if(!moving&&!o.reduced&&o.zapDesign==='cascade'&&this.zapAge<9){
+            const front=fxClamp(this.zapAge*17-i%3*3,0,DEPTH),tail=Math.max(0,front-25),strength=(1-this.zapAge/9)*.85,hot=fxHot(laneNear,.83);
+            for(const j of [i,i+1]){studyLine(ctx,point(j,tail),point(j,front),fxCss(laneNear,strength*.22),lw+4);studyLine(ctx,point(j,tail),point(j,front),fxCss(hot,strength),lw*1.45);}
+          }
           if(o.hitFeedback&&hit)studyLine(ctx,a,b,fxCss(fxHot(stageNear,.6),Math.min(.9,hit*energy)),lw*1.9);
           if(o.rimAlerts&&danger){const p=[a[0]*.72+b[0]*.28,a[1]*.72+b[1]*.28],q=[a[0]*.28+b[0]*.72,a[1]*.28+b[1]*.72];studyLine(ctx,p,q,'#ffae64',lw*1.9);}
         }
@@ -6091,7 +6201,7 @@ class ReduxStudyRenderer extends VectorFieldRenderer {
     }else this.strokeList(ctx,parts.field,colors[COLOR_BG2],lw,px);
     // Original geometry fragments and explosion events drive irregular particles, never rings.
     if(o.debris!=='off'&&!o.reduced)for(const p of this.particles){
-      const life=p.life*o.particleLife/100;if(p.age>=life || (o.debris==='coarse'&&p.screenRand<.5))continue;
+      const life=p.life*o.particleLife/100;if(p.playerExtra&&o.deathDesign==='original'||p.age>=life || (o.debris==='coarse'&&p.screenRand<.5))continue;
       const alpha=(1-p.age/life)*Math.min(1,energy), speed=o.particleSpeed/100;
       const perspective=o.particleDepth==='depth'?1+(1-p.depth/DEPTH)*.6:1;
       const x=p.x+p.vx*p.age*speed*perspective,y=p.y+p.vy*p.age*speed*perspective;
@@ -6106,7 +6216,7 @@ class ReduxStudyRenderer extends VectorFieldRenderer {
     }
     // True shot lane and draw depth, not a fabricated projectile. Keep the actual spots on top.
     if(o.shot!=='original'&&grid&&!o.reduced)for(const a of live){
-      const [lane,dep]=a.args;if(dep<0||dep>DEPTH)continue;
+      const [lane,dep]=a.args;if(dep<0||dep>DEPTH||!grid.xc[lane])continue;
       const q=[grid.xc[lane][dep],grid.yc[lane][dep]],prev=Math.max(0,dep-(o.shot==='streak'?11:4)),p=[grid.xc[lane][prev],grid.yc[lane][prev]];
       const grad=ctx.createLinearGradient(p[0],p[1],q[0]+.001,q[1]+.001),col=rgb[g.level.shColor[0]];
       grad.addColorStop(0,fxCss(col,0));grad.addColorStop(1,fxCss(fxHot(col,.5),.9*energy));
@@ -6116,8 +6226,8 @@ class ReduxStudyRenderer extends VectorFieldRenderer {
     const replaced=new Set(movingRanges),models=[];
     for(const a of trace.actors){
       if(!a.lines.length||a.kind==='Shot')continue;
-      if(o.enemyDesign==='redux'){
-        const model=studyEnemyModel(a,grid);
+      if(a.kind==='Player'&&o.playerDesign!=='original'||a.kind==='Plasma'&&o.projectileDesign!=='original'||o.enemyDesign==='redux'&&!['Player','Plasma'].includes(a.kind)){
+        const model=a.kind==='Player'?studyPlayerModel(a,o.playerDesign):studyEnemyModel(a,grid,o.projectileDesign);
         if(model){
           for(let i=a.start;i<a.end;i+=5)replaced.add(i);
           const original=rgb[a.lines[4]],accent=o.enemyStyle==='original'?original:studyMix(original,studyAccents[a.kind]||original,o.enemyAccent/100*.48);
@@ -6153,7 +6263,11 @@ class ReduxStudyRenderer extends VectorFieldRenderer {
     // Only the six tagged live enemy models are replaced. All untagged vectors,
     // Player, shots, original cracks, spikes and HUD stay exactly on their real path.
     for(const {model,accent} of models)studyDrawModel(ctx,model,accent,o,style,lw,px,energy,material,halo,animated,t,rgb);
-    this.keyed(ctx,parts.spikes,colors[COLOR_BG1],lw,lw+2*px);
+    if(o.spikeDesign==='original')this.keyed(ctx,parts.spikes,colors[COLOR_BG1],lw,lw+2*px);
+    else{
+      for(let j=0;j<parts.spikes.length;j+=4)studySpike(ctx,parts.spikes.slice(j,j+2),parts.spikes.slice(j+2,j+4),rgb[COLOR_BG1],lw,px,o.spikeDesign);
+      for(const sp of trace.spikeLines||[]){studySpike(ctx,sp.tip,sp.base,rgb[sp.color],lw,px,o.spikeDesign);replaced.add(sp.start);}
+    }
     const remaining=replaced.size?new Map():s.lines;
     if(replaced.size)for(let i=0;i<g.dl.lines.length;i+=5)if(!replaced.has(i)){
       const color=g.dl.lines[i+4];if(!remaining.has(color))remaining.set(color,[]);remaining.get(color).push(...g.dl.lines.slice(i,i+4));
@@ -6171,6 +6285,7 @@ class ReduxStudyRenderer extends VectorFieldRenderer {
 
 // ---- src/lab/redux-study.mjs ----
 // SPDX-License-Identifier: GPL-2.0-only
+
 
 
 
@@ -6193,38 +6308,6 @@ class ReduxStudySession {
   seek(n){n=Math.min(this.max,Math.max(0,Math.round(n)));if(n<this.stepNumber)this.reset();while(this.stepNumber<n)this.advance();}
   draw(key,ctx,options){if(key==='classic'){this.reference.configure({look:'classic',background:'dynamic',reduceFlashing:options.reduced?'strict':'off'});this.reference.draw(ctx,this.game);return;}this.renderers[key].drawStudy(ctx,this.game,this.trace,options);}
 }
-const STUDY_SECTIONS=[
-  ['Intensity',[
-    ['energy','Effect intensity',0,150],['lines','Line weight',70,170],['surfaces','Surface strength',0,160],['halo','Tight halo',0,100],
-  ]],
-  ['Surfaces',[
-    ['palette','Field colours',[['spectrum','Spectral palette'],['original','Original-led palette']]],
-    ['surfaceMode','Surface behaviour',[['static','Static'],['flowing','Flowing colour'],['reactive','Gameplay reactive']]],
-    ['activity','Surface activity',0,100],['lane','Reactive lane lighting'],['object','Shaded object interiors'],['details','Secondary geometry'],
-    ['motion','Decorative motion'],['depthWeight','Depth-tapered lines'],['rimAlerts','Near-rim danger markers'],['enemyAnim','Animated enemy interiors'],
-    ['hitFeedback','Contact edge highlight'],['evolve','Evolving field colours'],
-  ]],
-  ['Enemy treatments',[
-    ['enemyDesign','Enemy silhouettes',[['redux','New Redux chassis'],['original','Original silhouettes']]],
-    ['enemyStyle','Enemy materials',[['original','Original palette'],['class','Class-specific accents'],['faceted','Faceted armour'],['vertices','Illuminated vertices']]],['enemyAccent','Accent strength',0,100],
-  ]],
-  ['Fragment study',[
-    ['particleDepth','Debris response',[['screen','Screen-space'],['depth','Depth-scaled motion']]],['particleSpeed','Fragment speed',25,175],['particleLife','Fragment life',25,175],
-    ['particleSize','Fragment size',25,175],['particleSpin','Fragment spin',0,175],
-  ]],
-  ['Transitions',[
-    ['transitionStars','Transition stars',[['streaks','Spectral streaks'],['points','Luminous points']]],['starStreak','Travel streak length',0,100],
-  ]],
-  ['Background & HUD',[
-    ['background','Background',[['black','Black'],['depth','Subtle depth'],['stars','Sparse stars']]],['backgroundStrength','Background strength',0,100],
-    ['hud','HUD strokes',[['original','Original'],['bright','Crisp bold']]],['scoreFeedback','Score feedback',[['off','Off'],['on','Score indicator']]],['reduced','Reduced motion / no added flashes'],
-  ]],
-  ['Archived approved effects',[
-    ['shot','Player fire',[['original','Original spots'],['streak','Tapered streak'],['short','Short tracer']]],
-    ['debris','Destruction',[['off','Original only'],['spray','Fine vector spray'],['coarse','Coarse fragments']]],
-    ['trails','Ship trails',[['off','Off'],['subtle','Subtle (default)'],['long','Extended (muted)']]],
-  ]],
-];
 function startReduxStudy(data,win){
   const doc=win.document,$=id=>doc.getElementById(id),params=new URLSearchParams(win.location.search);
   let name=Object.hasOwn(M6A_SEQUENCES,params.get('seq'))?params.get('seq'):'d130-capture',session=new ReduxStudySession(data,name);
@@ -6269,7 +6352,7 @@ function startReduxStudy(data,win){
       const normal=key!=='old';
       p.article.hidden=!(mode==='all'&&normal||mode==='compare'&&normal&&key!=='classic'||mode===key||mode==='pair'&&['classic',pair].includes(key)||mode==='enemyPair'&&['old',pair].includes(key));
       if(!p.article.hidden){
-        if(key==='old'){p.header.textContent=pair+' · Original silhouettes';session.draw(pair,p.ctx,{...options,enemyDesign:'original'});}
+        if(key==='old'){p.header.textContent=pair+' · Original silhouettes';session.draw(pair,p.ctx,{...options,enemyDesign:'original',projectileDesign:'original'});}
         else {if(key!=='classic')p.header.textContent=key+' · '+STUDY_LOOKS[key]+(mode==='enemyPair'?' · New silhouettes':'');session.draw(key,p.ctx,mode==='enemyPair'?{...options,enemyDesign:'redux'}:options);}
       }
     }
