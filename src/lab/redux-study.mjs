@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { M6A_SEQUENCES } from './m6a-scenes.mjs';
 import { Display } from '../render/display.mjs';
+import { STUDY_SECTIONS } from '../render/fx/redux-controls.mjs';
 import { studyStep, studyInitialTrace, ReduxStudyRenderer, STUDY_DEFAULTS, STUDY_LOOKS } from '../render/fx/redux-study.mjs';
 
 export class ReduxStudySession {
@@ -21,38 +22,6 @@ export class ReduxStudySession {
   seek(n){n=Math.min(this.max,Math.max(0,Math.round(n)));if(n<this.stepNumber)this.reset();while(this.stepNumber<n)this.advance();}
   draw(key,ctx,options){if(key==='classic'){this.reference.configure({look:'classic',background:'dynamic',reduceFlashing:options.reduced?'strict':'off'});this.reference.draw(ctx,this.game);return;}this.renderers[key].drawStudy(ctx,this.game,this.trace,options);}
 }
-const STUDY_SECTIONS=[
-  ['Intensity',[
-    ['energy','Effect intensity',0,150],['lines','Line weight',70,170],['surfaces','Surface strength',0,160],['halo','Tight halo',0,100],
-  ]],
-  ['Surfaces',[
-    ['palette','Field colours',[['spectrum','Spectral palette'],['original','Original-led palette']]],
-    ['surfaceMode','Surface behaviour',[['static','Static'],['flowing','Flowing colour'],['reactive','Gameplay reactive']]],
-    ['activity','Surface activity',0,100],['lane','Reactive lane lighting'],['object','Shaded object interiors'],['details','Secondary geometry'],
-    ['motion','Decorative motion'],['depthWeight','Depth-tapered lines'],['rimAlerts','Near-rim danger markers'],['enemyAnim','Animated enemy interiors'],
-    ['hitFeedback','Contact edge highlight'],['evolve','Evolving field colours'],
-  ]],
-  ['Enemy treatments',[
-    ['enemyDesign','Enemy silhouettes',[['redux','New Redux chassis'],['original','Original silhouettes']]],
-    ['enemyStyle','Enemy materials',[['original','Original palette'],['class','Class-specific accents'],['faceted','Faceted armour'],['vertices','Illuminated vertices']]],['enemyAccent','Accent strength',0,100],
-  ]],
-  ['Fragment study',[
-    ['particleDepth','Debris response',[['screen','Screen-space'],['depth','Depth-scaled motion']]],['particleSpeed','Fragment speed',25,175],['particleLife','Fragment life',25,175],
-    ['particleSize','Fragment size',25,175],['particleSpin','Fragment spin',0,175],
-  ]],
-  ['Transitions',[
-    ['transitionStars','Transition stars',[['streaks','Spectral streaks'],['points','Luminous points']]],['starStreak','Travel streak length',0,100],
-  ]],
-  ['Background & HUD',[
-    ['background','Background',[['black','Black'],['depth','Subtle depth'],['stars','Sparse stars']]],['backgroundStrength','Background strength',0,100],
-    ['hud','HUD strokes',[['original','Original'],['bright','Crisp bold']]],['scoreFeedback','Score feedback',[['off','Off'],['on','Score indicator']]],['reduced','Reduced motion / no added flashes'],
-  ]],
-  ['Archived approved effects',[
-    ['shot','Player fire',[['original','Original spots'],['streak','Tapered streak'],['short','Short tracer']]],
-    ['debris','Destruction',[['off','Original only'],['spray','Fine vector spray'],['coarse','Coarse fragments']]],
-    ['trails','Ship trails',[['off','Off'],['subtle','Subtle (default)'],['long','Extended (muted)']]],
-  ]],
-];
 export function startReduxStudy(data,win){
   const doc=win.document,$=id=>doc.getElementById(id),params=new URLSearchParams(win.location.search);
   let name=Object.hasOwn(M6A_SEQUENCES,params.get('seq'))?params.get('seq'):'d130-capture',session=new ReduxStudySession(data,name);
@@ -97,7 +66,7 @@ export function startReduxStudy(data,win){
       const normal=key!=='old';
       p.article.hidden=!(mode==='all'&&normal||mode==='compare'&&normal&&key!=='classic'||mode===key||mode==='pair'&&['classic',pair].includes(key)||mode==='enemyPair'&&['old',pair].includes(key));
       if(!p.article.hidden){
-        if(key==='old'){p.header.textContent=pair+' · Original silhouettes';session.draw(pair,p.ctx,{...options,enemyDesign:'original'});}
+        if(key==='old'){p.header.textContent=pair+' · Original silhouettes';session.draw(pair,p.ctx,{...options,enemyDesign:'original',projectileDesign:'original'});}
         else {if(key!=='classic')p.header.textContent=key+' · '+STUDY_LOOKS[key]+(mode==='enemyPair'?' · New silhouettes':'');session.draw(key,p.ctx,mode==='enemyPair'?{...options,enemyDesign:'redux'}:options);}
       }
     }
