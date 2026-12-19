@@ -148,8 +148,8 @@ a{color:#8bd5ff}
         </div>
         <div class="row">
           <label>Mouse <select id="mouse-mode">
-            <option value="right-clockwise">Rotary: right turns clockwise (original default)</option>
-            <option value="left-clockwise">Rotary: left turns clockwise</option>
+            <option value="right-clockwise">Rotary: right turns clockwise (original)</option>
+            <option value="left-clockwise">Rotary: left turns clockwise (default)</option>
             <option value="up-clockwise">Rotary: up turns clockwise</option>
             <option value="down-clockwise">Rotary: down turns clockwise</option>
             <option value="directional">Directional: ship follows the mouse (easier)</option>
@@ -160,7 +160,7 @@ a{color:#8bd5ff}
           </select></label>
         </div>
         <div class="row">
-          <label><input id="reverse-keys" type="checkbox"> Reverse left / right keys and gamepad</label>
+          <label><input id="reverse-keys" type="checkbox"> Keyboard / gamepad: right moves right at bottom (default)</label>
           <label><input id="wheel" type="checkbox" checked> Wheel moves the ship</label>
           <label><input id="reverse-wheel" type="checkbox"> Reverse the wheel</label>
           <label>Autofire <select id="autofire">
@@ -6544,7 +6544,7 @@ function startApp(data, win = window, soundPack = null) {
   let persistent = true;                          // false: nothing outlives the page (no localStorage)
   try { store = reduxCandidateStore(win.localStorage); store.getItem('arashi-redux.probe'); } catch { store = new MemoryStore(); persistent = false; }
   const storage = new Storage(store, data);
-  const settings = storage.loadSettings();
+  const settings = migrateCandidateDirections(storage.loadSettings(),store);
   const records = storage.loadRecords();
   let progress = storage.loadProgress();
   let progressStored = true;                       // the last progress write succeeded
@@ -6637,7 +6637,7 @@ function startApp(data, win = window, soundPack = null) {
       settings.progression = progressionSelect.value === 'session' ? 'session' : 'saved';
     }
     readControls();
-    Object.assign(options, MOUSE_MODES[settings.mouseMode] || MOUSE_MODES['right-clockwise']);
+    Object.assign(options, MOUSE_MODES[settings.mouseMode] || MOUSE_MODES[CANDIDATE_DIRECTIONS.mouseMode]);
     options.sensitivity = settings.sensitivity;
     options.showFuseScores = settings.showFuseScores;
     settings.masterVolume = Math.max(0, Math.min(100, Math.round(Number(masterVolume.value)) || 0));
@@ -6689,7 +6689,7 @@ function startApp(data, win = window, soundPack = null) {
     for (const a of ACTIONS) {
       const tr = doc.createElement('tr'), th = doc.createElement('th');
       th.scope = 'row';
-      th.textContent = ACTION_LABELS[a] + (a === 'pause' ? ' (Escape always pauses)' : '');
+      th.textContent = (a==='right'?'Right steering':a==='left'?'Left steering':ACTION_LABELS[a]) + (a === 'pause' ? ' (Escape always pauses)' : '');
       tr.appendChild(th);
       for (const slot of [0, 1]) {
         const td = doc.createElement('td'), b = doc.createElement('button');
@@ -6739,7 +6739,7 @@ function startApp(data, win = window, soundPack = null) {
   function restoreControls() {
     if (suspendBusy) return;
     const d = controlDefaults();
-    Object.assign(settings, { controlPreset: d.controlPreset, keys: d.keys, mouseButtons: d.mouseButtons, wheel: d.wheel, reverseWheel: d.reverseWheel, pad: d.pad, autofire: d.autofire, reverseKeys: false, mouseMode: 'right-clockwise', sensitivity: 4 });
+    Object.assign(settings, { controlPreset: d.controlPreset, keys: d.keys, mouseButtons: d.mouseButtons, wheel: d.wheel, reverseWheel: d.reverseWheel, pad: d.pad, autofire: d.autofire, ...CANDIDATE_DIRECTIONS, sensitivity: 4 });
     settingsToForm();
     readOptions();
     controlsStatus.textContent = 'Default controls restored.';
@@ -6766,7 +6766,7 @@ function startApp(data, win = window, soundPack = null) {
     if (!focused) gamepad.clear();
     const h = r.held;
     input.setPad(focused && screen instanceof Game && !paused && overlay.hidden ? { left: h.left, right: h.right, fire: h.fire } : {});
-    for (const a of padRoute(r.pressed, { screen: screenKind(), paused, panel: !overlay.hidden, focused, reverseKeys: settings.reverseKeys })) {
+    for (const a of padRoute(r.pressed, { screen: screenKind(), paused, panel: !overlay.hidden, focused, reverseKeys: false })) {
       if (a.action === 'resume-or-start') primary.click();
       else if (a.action === 'pause') pause('Gamepad pause pressed.', 'user');
       else if (a.action === 'start') pending.start = true;
@@ -7365,7 +7365,7 @@ function startApp(data, win = window, soundPack = null) {
     const inField = !!(e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox');
     const bound = actionForKey(settings.keys, e.code);
     const r = keyRoute({ code: e.code, key: e.key, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, repeat: e.repeat, inField },
-      { capturing: !!capturing, resumePending: !!resumeTimer, screen: screenKind(), active, bound, reverseKeys: settings.reverseKeys });
+      { capturing: !!capturing, resumePending: !!resumeTimer, screen: screenKind(), active, bound, reverseKeys: false });
     if (suspendBusy && r.route !== 'browser') { e.preventDefault(); return; }   // modal while checking or restoring
     if (r.prevent) e.preventDefault();
     if (r.route === 'browser' || r.route === 'ignore') return;
@@ -9001,9 +9001,27 @@ const STUDY_SECTIONS=[
 
 
 
+
 const CANDIDATE_PREFIX='arashi-redux.m6-review.';
 const CANDIDATE_PRESET_KEY=CANDIDATE_PREFIX+'visual-preset.v1';
 const CANDIDATE_DEFAULT='A';
+// Review steering uses the screen-left/right convention at the bottom of a closed rim.
+// Positive rawpos is clockwise (left along that rim), so the original defaults are backwards
+// for browser arrow keys and horizontal mouse motion. Keep the original settings available.
+const CANDIDATE_DIRECTIONS={mouseMode:'left-clockwise',reverseKeys:true};
+function migrateCandidateDirections(settings,store){
+  let stored=null;
+  try{stored=JSON.parse(store.getItem(SETTINGS_KEY));}catch{/* unreadable storage: use corrected defaults */}
+  if(stored?.candidateDirectionsVersion!==1){
+    // Existing review data has no explicit direction-choice tracking. Correct the old default
+    // once; keep directional/vertical mouse modes, custom bindings and all unrelated preferences.
+    if(settings.mouseMode==='right-clockwise')settings.mouseMode=CANDIDATE_DIRECTIONS.mouseMode;
+    settings.reverseKeys=CANDIDATE_DIRECTIONS.reverseKeys;
+  }
+  // Saved with the settings record, not a separate flag: later intentional choices survive reload.
+  settings.candidateDirectionsVersion=1;
+  return settings;
+}
 function reduxCandidateStore(store){
   return {getItem:key=>store.getItem(CANDIDATE_PREFIX+key),setItem:(key,value)=>store.setItem(CANDIDATE_PREFIX+key,value),removeItem:key=>store.removeItem(CANDIDATE_PREFIX+key)};
 }

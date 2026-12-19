@@ -43,6 +43,12 @@ export function build(out = 'dist/index.html') {
       // Exact, fail-closed seams only in the review build.
       const swaps=[
         ['store = win.localStorage;', 'store = reduxCandidateStore(win.localStorage);'],
+        ['const settings = storage.loadSettings();','const settings = migrateCandidateDirections(storage.loadSettings(),store);'],
+        ["reverseKeys: false, mouseMode: 'right-clockwise', sensitivity: 4","...CANDIDATE_DIRECTIONS, sensitivity: 4"],
+        ["focused, reverseKeys: settings.reverseKeys","focused, reverseKeys: false"],
+        ["active, bound, reverseKeys: settings.reverseKeys","active, bound, reverseKeys: false"],
+        ["MOUSE_MODES['right-clockwise']);","MOUSE_MODES[CANDIDATE_DIRECTIONS.mouseMode]);"],
+        ["th.textContent = ACTION_LABELS[a] +","th.textContent = (a==='right'?'Right steering':a==='left'?'Left steering':ACTION_LABELS[a]) +"],
         ['const display = new Display({','const display = new ReduxCandidateDisplay({'],
         ['const result = stepOne();','const result = display.track(stepped, stepOne);'],
         ["const redux = settings.look === 'redux',","const redux = display.isNewLook || settings.look === 'redux',"],
@@ -81,6 +87,9 @@ export function build(out = 'dist/index.html') {
     page=page.replace('<fieldset id="display-options"',fragment+'\n      <fieldset id="display-options"')
       .replace('Arashi Redux — Classic (M5 candidate build)','Arashi Redux — M6 visual playtest')
       .replace('M5 candidate build · not a release','M6 visual playtest · separate review data')
+      .replace('Rotary: right turns clockwise (original default)','Rotary: right turns clockwise (original)')
+      .replace('Rotary: left turns clockwise</option>','Rotary: left turns clockwise (default)</option>')
+      .replace('Reverse left / right keys and gamepad','Keyboard / gamepad: right moves right at bottom (default)')
       .replace('</style>', '#redux-review-controls label{display:flex;flex-wrap:wrap;justify-content:space-between;margin:.3rem 0}#redux-review-controls label span{flex:1}#redux-review-controls input[type=range]{max-width:45%}#redux-review-controls select{max-width:100%}#candidate-preset{width:100%;min-height:5rem;background:#121722;color:#dce7f3;border:1px solid #47516a}#candidate-tweaks{margin:.5rem 0}#candidate-tweaks>summary{color:#9bdcff;cursor:pointer}#candidate-frame{width:100%;height:auto;aspect-ratio:4/3;margin:.4rem 0;cursor:default}</style>');
   }
   return page

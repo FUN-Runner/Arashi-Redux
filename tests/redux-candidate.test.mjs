@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Game,emptyInput} from '../src/core/game.mjs';
 import {TitleSequence} from '../src/shell/title.mjs';
-import {ReduxCandidateDisplay,reduxCandidateStore,parseCandidatePreset,CANDIDATE_PREFIX} from '../src/app/redux-candidate.mjs';
-import {MemoryStore} from '../src/app/storage.mjs';
+import {ReduxCandidateDisplay,reduxCandidateStore,parseCandidatePreset,CANDIDATE_PREFIX,CANDIDATE_DIRECTIONS,migrateCandidateDirections} from '../src/app/redux-candidate.mjs';
+import {MemoryStore,Storage,SETTINGS_KEY} from '../src/app/storage.mjs';
+import {InputState,MOUSE_MODES} from '../src/app/input.mjs';
+import {defaultSettings} from '../src/shell/records.mjs';
 import {STUDY_DEFAULTS,studyPlayerModel,studyEnemyModel,studyStep} from '../src/render/fx/redux-study.mjs';
 import {M6A_SEQUENCES} from '../src/lab/m6a-scenes.mjs';
 import {build} from '../tools/build.mjs';
@@ -68,4 +70,48 @@ test('production pages stay byte-identical; both M6 generated pages match source
   const s=Buffer.from(build(name));assert.equal(createHash('sha1').update('blob '+s.length+'\0').update(s).digest('hex'),sha);
  }
  for(const name of ['dist/redux-study.html','dist/redux-candidate.html'])assert.equal(build(name),readFileSync(new URL('../'+name,import.meta.url),'utf8'));
+});
+
+test('review direction correction reaches old and fresh settings once; intentional later choices persist',()=>{
+ const base=new MemoryStore(),store=reduxCandidateStore(base),storage=new Storage(store,data);
+ base.setItem(SETTINGS_KEY,JSON.stringify(defaultSettings()));
+ const fresh=migrateCandidateDirections(storage.loadSettings(),store);
+ assert.equal(fresh.mouseMode,'left-clockwise');assert.equal(fresh.reverseKeys,true);
+ storage.saveSettings({...defaultSettings(),sensitivity:7,masterVolume:42});
+ const migrated=migrateCandidateDirections(storage.loadSettings(),store);
+ assert.equal(migrated.mouseMode,'left-clockwise');assert.equal(migrated.reverseKeys,true);
+ assert.equal(migrated.sensitivity,7);assert.equal(migrated.masterVolume,42);
+ storage.saveSettings({...migrated,mouseMode:'right-clockwise',reverseKeys:false});
+ const restored=migrateCandidateDirections(storage.loadSettings(),store);
+ assert.equal(restored.mouseMode,'right-clockwise');assert.equal(restored.reverseKeys,false);
+ assert.equal(restored.candidateDirectionsVersion,1);
+ assert.deepEqual(JSON.parse(base.getItem(SETTINGS_KEY)),defaultSettings());
+ storage.saveSettings({...defaultSettings(),mouseMode:'directional'});
+ assert.equal(migrateCandidateDirections(storage.loadSettings(),store).mouseMode,'directional');
+});
+test('review defaults move the actual projected player left and right at the level 1 start',()=>{
+ const settings=CANDIDATE_DIRECTIONS;
+ for(const action of ['ArrowLeft','ArrowRight','KeyA','KeyD','mouse-left','mouse-right','pad-left','pad-right']){
+  const g=new Game(data,{seed:108,startLevel:1,options:{...MOUSE_MODES[settings.mouseMode]}});
+  let trace;
+  for(let j=0;j<300;j++){trace=studyStep({game:g,step:()=>g.step(emptyInput())});if(g.phase==='play'&&trace.actors.some(a=>a.kind==='Player'))break;}
+  const center=()=>studyPlayerModel(trace.actors.find(a=>a.kind==='Player'),'wing').center[0];
+  const x0=center(),input=new InputState();input.configure({reverseKeys:settings.reverseKeys});
+  const left=['ArrowLeft','KeyA','mouse-left','pad-left'].includes(action);
+  for(let j=0;j<3;j++){
+   if(action.startsWith('mouse'))input.mouseMove(left?-8:8,0);
+   else if(action.startsWith('pad'))input.setPad({left,right:!left});
+   else input.keyDown(action);
+   trace=studyStep({game:g,step:()=>g.step(input.take())});
+  }
+  assert(left?center()<x0:center()>x0,action+' should move '+(left?'left':'right')+' on screen');
+ }
+});
+test('review-only shell includes corrected reset, stable menu directions, and explicit direction labels',()=>{
+ const html=build('dist/redux-candidate.html');
+ assert(html.includes('...CANDIDATE_DIRECTIONS, sensitivity: 4'));
+ assert(html.includes('active, bound, reverseKeys: false'));
+ assert(html.includes('focused, reverseKeys: false'));
+ assert(html.includes('Keyboard / gamepad: right moves right at bottom (default)'));
+ assert(html.includes('migrateCandidateDirections(storage.loadSettings(),store)'));
 });

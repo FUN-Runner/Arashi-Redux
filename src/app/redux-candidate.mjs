@@ -3,6 +3,7 @@
 // for display, observation and isolated storage. No simulation changes.
 import { startApp } from './main.mjs';
 import { Game } from '../core/game.mjs';
+import { SETTINGS_KEY } from './storage.mjs';
 import { Display } from '../render/display.mjs';
 import { screenPalette } from '../render/scene.mjs';
 import { ReduxStudyRenderer, STUDY_DEFAULTS, STUDY_LOOKS, studyInitialTrace, studyStep, drawStudyShell } from '../render/fx/redux-study.mjs';
@@ -11,6 +12,23 @@ import { STUDY_SECTIONS } from '../render/fx/redux-controls.mjs';
 export const CANDIDATE_PREFIX='arashi-redux.m6-review.';
 const CANDIDATE_PRESET_KEY=CANDIDATE_PREFIX+'visual-preset.v1';
 export const CANDIDATE_DEFAULT='A';
+// Review steering uses the screen-left/right convention at the bottom of a closed rim.
+// Positive rawpos is clockwise (left along that rim), so the original defaults are backwards
+// for browser arrow keys and horizontal mouse motion. Keep the original settings available.
+export const CANDIDATE_DIRECTIONS={mouseMode:'left-clockwise',reverseKeys:true};
+export function migrateCandidateDirections(settings,store){
+  let stored=null;
+  try{stored=JSON.parse(store.getItem(SETTINGS_KEY));}catch{/* unreadable storage: use corrected defaults */}
+  if(stored?.candidateDirectionsVersion!==1){
+    // Existing review data has no explicit direction-choice tracking. Correct the old default
+    // once; keep directional/vertical mouse modes, custom bindings and all unrelated preferences.
+    if(settings.mouseMode==='right-clockwise')settings.mouseMode=CANDIDATE_DIRECTIONS.mouseMode;
+    settings.reverseKeys=CANDIDATE_DIRECTIONS.reverseKeys;
+  }
+  // Saved with the settings record, not a separate flag: later intentional choices survive reload.
+  settings.candidateDirectionsVersion=1;
+  return settings;
+}
 export function reduxCandidateStore(store){
   return {getItem:key=>store.getItem(CANDIDATE_PREFIX+key),setItem:(key,value)=>store.setItem(CANDIDATE_PREFIX+key,value),removeItem:key=>store.removeItem(CANDIDATE_PREFIX+key)};
 }
