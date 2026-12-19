@@ -117,3 +117,31 @@ test('travel layers capture the real emitted stars, both moving fields and exact
   assert(counts.fieldRide>50);assert(counts.flyGrid>60);assert(counts.stars>100);assert(arrival>0);assert(oldGridFrame);
   assert.equal(new ReduxStudySession(data,'l8-zap').trace.starfields.length,0);
 });
+
+test('shared material palette maintains identity, level tint, and HUD contrast',async()=>{
+  const {studyTheme,studyHUDInk,studyActorInk,STUDY_MATERIALS}=await import('../src/render/fx/redux-materials.mjs');
+  const {fxLuminance}=await import('../src/render/fx/fxcore.mjs');
+  const levels=[[0,0,255],[255,0,0],[0,0,0],[0,255,0],[255,255,255]];
+  for(const style of Object.keys(STUDY_LOOKS)){
+    for(const rgb of levels){
+      assert(fxLuminance(studyHUDInk(style,rgb))>=.55);
+      assert(fxLuminance(studyActorInk('Player',rgb,[116,255,240],.7))>=.67);
+      const theme=studyTheme(style,rgb);assert(theme.near.every(v=>Number.isFinite(v)&&v>=0&&v<=255));
+    }
+    assert.notDeepEqual(studyTheme(style,levels[0]).near,studyTheme(style,levels[1]).near);
+    assert.notDeepEqual(studyTheme(style,levels[0],{evolution:.18}).near,studyTheme(style,levels[0]).near);
+  }
+  assert.equal(new Set(Object.values(STUDY_MATERIALS).map(x=>x.face)).size,3);
+  assert.equal(new Set(Object.keys(STUDY_LOOKS).map(k=>JSON.stringify(studyTheme(k,levels[0]).near))).size,3);
+});
+test('independent A/B/C drafts round-trip with complete settings and reject malformed packs',async()=>{
+  const {studyWorkingPresets,studyPresetPack,parseStudyPack,parseStudyPreset}=await import('../src/render/fx/redux-controls.mjs');
+  const w=studyWorkingPresets();w.A.activity=32;w.B.hud='instrumented';w.C.energy=147;
+  assert.equal(w.B.activity,STUDY_DEFAULTS.activity);assert.equal(w.C.hud,STUDY_DEFAULTS.hud);
+  const pack=studyPresetPack(w);
+  assert.deepEqual(parseStudyPack(JSON.stringify(pack)),w);
+  assert.deepEqual(parseStudyPreset(pack.B??pack.presets.B).options,w.B);
+  const bad=structuredClone(pack);bad.presets.C.options.energy=2000;
+  assert.throws(()=>parseStudyPack(bad));assert.equal(w.C.energy,147);
+  const wrong=structuredClone(pack);wrong.presets.C.look='A';assert.throws(()=>parseStudyPack(wrong));
+});

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { STUDY_DEFAULTS, STUDY_LOOKS } from './redux-study.mjs';
 export const STUDY_SECTIONS=[
   ['Intensity',[
     ['energy','Effect intensity',0,150],['lines','Line weight',70,170],['surfaces','Surface strength',0,160],['halo','Tight halo',0,100],
@@ -31,7 +32,7 @@ export const STUDY_SECTIONS=[
   ]],
   ['Background & HUD',[
     ['background','Background',[['black','Black'],['depth','Subtle depth'],['stars','Sparse stars']]],['backgroundStrength','Background strength',0,100],
-    ['hud','HUD strokes',[['original','Original'],['bright','Crisp bold']]],['scoreFeedback','Score feedback',[['off','Off'],['on','Score indicator']]],['reduced','Reduced motion / no added flashes'],
+    ['hud','HUD treatment',[['original','Minimal vector · readable'],['bright','Crisp bold'],['instrumented','Minimal + superzapper state']]],['scoreFeedback','Score / extra ship feedback',[['off','Off'],['on','Actual points + extra ship']]],['reduced','Reduced motion / no added flashes'],
   ]],
   ['Archived approved effects',[
     ['shot','Player fire',[['original','Original spots'],['streak','Tapered streak'],['short','Short tracer']]],
@@ -39,3 +40,34 @@ export const STUDY_SECTIONS=[
     ['trails','Ship trails',[['off','Off'],['subtle','Subtle (default)'],['long','Extended (muted)']]],
   ]],
 ];
+
+export function parseStudyPreset(input){
+  const obj=typeof input==='string'?JSON.parse(input):input;
+  if(!obj||obj.version!==1||!['classic','legacy',...Object.keys(STUDY_LOOKS)].includes(obj.look)||!obj.options||typeof obj.options!=='object'||Array.isArray(obj.options))throw Error('Expected a version 1 Redux review preset.');
+  const options={...STUDY_DEFAULTS},specs=STUDY_SECTIONS.flatMap(([,items])=>items);
+  for(const [key,value] of Object.entries(obj.options)){
+    const spec=specs.find(s=>s[0]===key);if(!spec)throw Error('Unknown setting: '+key);
+    const [,label,from,to]=spec;
+    if(Array.isArray(from)?!from.some(([v])=>v===value):typeof from==='number'?typeof value!=='number'||!Number.isFinite(value)||value<from||value>to:typeof value!=='boolean')throw Error('Invalid '+label+'.');
+    options[key]=value;
+  }
+  return {version:1,look:obj.look,options};
+}
+
+export function studyWorkingPresets(){
+  return Object.fromEntries(Object.keys(STUDY_LOOKS).map(k=>[k,{...STUDY_DEFAULTS}]));
+}
+export function studyPresetPack(working){
+  return {version:1,presets:Object.fromEntries(Object.keys(STUDY_LOOKS).map(k=>[k,parseStudyPreset({version:1,look:k,options:working[k]})]))};
+}
+// Validate the entire pack before applying it. A bad B cannot silently change A.
+export function parseStudyPack(input){
+  const obj=typeof input==='string'?JSON.parse(input):input;
+  if(!obj||obj.version!==1||!obj.presets||Object.keys(obj.presets).sort().join(',')!=='A,B,C')throw Error('Expected an A/B/C review preset pack.');
+  const result={};
+  for(const key of Object.keys(STUDY_LOOKS)){
+    const preset=parseStudyPreset(obj.presets[key]);if(preset.look!==key)throw Error('Preset look does not match '+key+'.');
+    result[key]=preset.options;
+  }
+  return result;
+}

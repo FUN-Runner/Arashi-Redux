@@ -115,3 +115,14 @@ test('review-only shell includes corrected reset, stable menu directions, and ex
  assert(html.includes('Keyboard / gamepad: right moves right at bottom (default)'));
  assert(html.includes('migrateCandidateDirections(storage.loadSettings(),store)'));
 });
+
+test('single-look review settings migrate without losing options and independent drafts remain distinct',async()=>{
+ const {candidateWorkingPresets}=await import('../src/app/redux-candidate.mjs');
+ const {studyPresetPack}=await import('../src/render/fx/redux-controls.mjs');
+ const v=candidateWorkingPresets({version:1,look:'B',options:{activity:38,playerDesign:'split'}});
+ assert.equal(v.look,'B');assert.equal(v.working.A.activity,38);assert.equal(v.working.C.playerDesign,'split');
+ v.working.B.activity=55;assert.equal(v.working.A.activity,38);
+ const pack={...studyPresetPack(v.working),look:'C'};
+ assert.deepEqual(candidateWorkingPresets(pack),{look:'C',working:v.working});
+ assert.throws(()=>candidateWorkingPresets({...pack,look:'D'}));
+});

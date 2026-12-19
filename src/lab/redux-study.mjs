@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import { M6A_SEQUENCES } from './m6a-scenes.mjs';
 import { Display } from '../render/display.mjs';
-import { STUDY_SECTIONS } from '../render/fx/redux-controls.mjs';
+import { STUDY_SECTIONS, parseStudyPreset, studyWorkingPresets, studyPresetPack, parseStudyPack } from '../render/fx/redux-controls.mjs';
 import { studyStep, studyInitialTrace, ReduxStudyRenderer, STUDY_DEFAULTS, STUDY_LOOKS } from '../render/fx/redux-study.mjs';
 
 export class ReduxStudySession {
@@ -25,7 +25,19 @@ export class ReduxStudySession {
 export function startReduxStudy(data,win){
   const doc=win.document,$=id=>doc.getElementById(id),params=new URLSearchParams(win.location.search);
   let name=Object.hasOwn(M6A_SEQUENCES,params.get('seq'))?params.get('seq'):'d130-capture',session=new ReduxStudySession(data,name);
-  const options={...STUDY_DEFAULTS}, controls=new Map();
+  const presetKey='arashi-redux.m6-review.study-working.v1', controls=new Map();
+  let working=studyWorkingPresets();
+  try{const raw=win.localStorage.getItem(presetKey);if(raw)working=parseStudyPack(raw);}catch{/* No stored draft or unavailable storage. */}
+  const edit=$('edit-look'),json=$('study-preset'),status=$('preset-status');
+  const pickOptions=()=>working[edit.value==='all'?'A':edit.value];
+  const editTargets=()=>edit.value==='all'?Object.keys(STUDY_LOOKS):[edit.value];
+  const motionQuery=win.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const effective=key=>({...working[key],reduced:working[key].reduced||!!motionQuery?.matches});
+  function persist(){try{win.localStorage.setItem(presetKey,JSON.stringify(studyPresetPack(working)));}catch{status.textContent='Working options apply now but could not be saved; export them to keep a copy.';}}
+  function setValue(key,val){for(const target of editTargets())working[target][key]=val;}
+  function syncControls(){for(const c of controls.values())c.sync();}
+  function changed(){syncControls();persist();paint();}
+
   for(const [section,items] of STUDY_SECTIONS) {
     const box=doc.createElement(section.startsWith('Archived')?'details':'section');
     const h=doc.createElement(section.startsWith('Archived')?'summary':'h2');h.textContent=section;box.append(h);
@@ -41,16 +53,16 @@ export function startReduxStudy(data,win){
         else{input.type='checkbox';row.classList.add('check');}
       }
       const out=doc.createElement('output');
-      if(input.type==='checkbox'){row.append(input,caption);input.checked=options[key];}
-      else{row.append(caption,out,input);input.value=options[key];}
-      function sync(){if(input.type==='checkbox')input.checked=options[key];else input.value=options[key];if(input.type==='range')out.textContent=options[key]+'%';}
+      if(input.type==='checkbox'){row.append(input,caption);input.checked=pickOptions()[key];}
+      else{row.append(caption,out,input);input.value=pickOptions()[key];}
+      function sync(){if(input.type==='checkbox')input.checked=pickOptions()[key];else input.value=pickOptions()[key];if(input.type==='range')out.textContent=pickOptions()[key]+'%';}
       input.id='study-'+key;controls.set(key,{input,sync});sync();
-      input.addEventListener('input',()=>{options[key]=input.type==='checkbox'?input.checked:input.type==='range'?Number(input.value):input.value;sync();paint();});
+      input.addEventListener('input',()=>{setValue(key,input.type==='checkbox'?input.checked:input.type==='range'?Number(input.value):input.value);changed();});
       box.append(row);
     }
     $('controls').append(box);
   }
-  if(win.matchMedia?.('(prefers-reduced-motion: reduce)').matches){options.reduced=true;controls.get('reduced').sync();}
+  motionQuery?.addEventListener?.('change',()=>paint());
   for(const [k,seq] of Object.entries(M6A_SEQUENCES)){const el=doc.createElement('option');el.value=k;el.textContent=seq.label;$('scene').append(el);}
   $('scene').value=name;
   const panels=new Map();
@@ -66,8 +78,8 @@ export function startReduxStudy(data,win){
       const normal=key!=='old';
       p.article.hidden=!(mode==='all'&&normal||mode==='compare'&&normal&&key!=='classic'||mode===key||mode==='pair'&&['classic',pair].includes(key)||mode==='enemyPair'&&['old',pair].includes(key));
       if(!p.article.hidden){
-        if(key==='old'){p.header.textContent=pair+' · Original silhouettes';session.draw(pair,p.ctx,{...options,enemyDesign:'original',projectileDesign:'original'});}
-        else {if(key!=='classic')p.header.textContent=key+' · '+STUDY_LOOKS[key]+(mode==='enemyPair'?' · New silhouettes':'');session.draw(key,p.ctx,mode==='enemyPair'?{...options,enemyDesign:'redux'}:options);}
+        if(key==='old'){p.header.textContent=pair+' · Original silhouettes';session.draw(pair,p.ctx,{...effective(pair),enemyDesign:'original',projectileDesign:'original'});}
+        else {if(key!=='classic')p.header.textContent=key+' · '+STUDY_LOOKS[key]+(mode==='enemyPair'?' · New silhouettes':'');session.draw(key,p.ctx,mode==='enemyPair'?{...effective(pair),enemyDesign:'redux'}:effective(key==='classic'?pair:key));}
       }
     }
     $('views').classList.toggle('single',!['all','compare','pair','enemyPair'].includes(mode));$('views').classList.toggle('triple',mode==='compare');$('pair').hidden=!['pair','enemyPair'].includes(mode);
@@ -106,9 +118,21 @@ export function startReduxStudy(data,win){
   $('speed').onchange=()=>{speed=Number($('speed').value);};
   for(const btn of doc.querySelectorAll('[data-preset]'))btn.onclick=()=>{
     const preset={subtle:[30,85,65,8],balanced:[70,100,100,25],intense:[95,125,135,50]}[btn.dataset.preset];
-    ['energy','lines','surfaces','halo'].forEach((k,i)=>{options[k]=preset[i];controls.get(k).sync();});paint();
+    ['energy','lines','surfaces','halo'].forEach((k,i)=>setValue(k,preset[i]));changed();
   };
-  $('reset').onclick=()=>{Object.assign(options,STUDY_DEFAULTS);for(const c of controls.values())c.sync();paint();};
+  $('reset').onclick=()=>{for(const k of editTargets())working[k]={...STUDY_DEFAULTS};changed();};
+  edit.onchange=()=>{syncControls();$('edit-hint').textContent=edit.value==='all'?'Controls show A; changing a value applies it to all three.':'Changes apply only to '+edit.value+'; compare on the same frame.';};
+  function sendJSON(value,message){json.value=JSON.stringify(value,null,2);json.focus();json.select();status.textContent=message;}
+  $('export-one').onclick=()=>{const k=$('export-look').value;sendJSON(parseStudyPreset({version:1,look:k,options:working[k]}),'Copy this '+k+' preset into the playable candidate.');};
+  $('export-all').onclick=()=>sendJSON(studyPresetPack(working),'All three presets generated. Copy this JSON to keep or hand off your selections.');
+  $('import-study').onclick=()=>{
+    try{
+      const raw=JSON.parse(json.value);
+      if(raw.presets){working=parseStudyPack(raw);status.textContent='All three drafts imported.';}
+      else{const p=parseStudyPreset(raw);if(!Object.hasOwn(STUDY_LOOKS,p.look))throw Error('Select a Redux A, B or C preset.');working[p.look]=p.options;edit.value=p.look;edit.onchange();status.textContent=p.look+' draft imported.';}
+      changed();
+    }catch(e){status.textContent=e.message;}
+  };
   $('link').onclick=()=>{const url=new URL(win.location.href);url.searchParams.set('seq',name);url.searchParams.set('step',session.stepNumber);$('address').value=url.href;$('address').hidden=false;$('address').select();};
   function loop(now){
     if(playing){if(prior)acc+=Math.min(now-prior,175)*speed;prior=now;let drew=false;while(acc>=1000/20.05){acc-=1000/20.05;session.advance();drew=true;if(session.stepNumber>=session.max){setPlaying(false);break;}}if(drew)paint();}

@@ -7,7 +7,7 @@ import { SETTINGS_KEY } from './storage.mjs';
 import { Display } from '../render/display.mjs';
 import { screenPalette } from '../render/scene.mjs';
 import { ReduxStudyRenderer, STUDY_DEFAULTS, STUDY_LOOKS, studyInitialTrace, studyStep, drawStudyShell } from '../render/fx/redux-study.mjs';
-import { STUDY_SECTIONS } from '../render/fx/redux-controls.mjs';
+import { STUDY_SECTIONS, parseStudyPreset, studyWorkingPresets, studyPresetPack, parseStudyPack } from '../render/fx/redux-controls.mjs';
 
 export const CANDIDATE_PREFIX='arashi-redux.m6-review.';
 const CANDIDATE_PRESET_KEY=CANDIDATE_PREFIX+'visual-preset.v1';
@@ -32,17 +32,18 @@ export function migrateCandidateDirections(settings,store){
 export function reduxCandidateStore(store){
   return {getItem:key=>store.getItem(CANDIDATE_PREFIX+key),setItem:(key,value)=>store.setItem(CANDIDATE_PREFIX+key,value),removeItem:key=>store.removeItem(CANDIDATE_PREFIX+key)};
 }
-export function parseCandidatePreset(input){
+export function parseCandidatePreset(input){return parseStudyPreset(input);}
+// Previous review builds had one set of settings shared between all looks. Preserve
+// that starting point when moving to independent A/B/C drafts. Subsequent edits
+// affect only the selected draft and the stored bundle is validated atomically.
+export function candidateWorkingPresets(input){
   const obj=typeof input==='string'?JSON.parse(input):input;
-  if(!obj||obj.version!==1||!['classic','legacy',...Object.keys(STUDY_LOOKS)].includes(obj.look)||!obj.options||typeof obj.options!=='object'||Array.isArray(obj.options))throw Error('Expected a version 1 Redux review preset.');
-  const options={...STUDY_DEFAULTS},specs=STUDY_SECTIONS.flatMap(([,items])=>items);
-  for(const [key,value] of Object.entries(obj.options)){
-    const spec=specs.find(s=>s[0]===key);if(!spec)throw Error('Unknown setting: '+key);
-    const [,label,from,to]=spec;
-    if(Array.isArray(from)?!from.some(([v])=>v===value):typeof from==='number'?typeof value!=='number'||!Number.isFinite(value)||value<from||value>to:typeof value!=='boolean')throw Error('Invalid '+label+'.');
-    options[key]=value;
+  if(obj?.presets){
+    if(!['classic','legacy',...Object.keys(STUDY_LOOKS)].includes(obj.look??CANDIDATE_DEFAULT))throw Error('Unknown review look.');
+    return {look:obj.look??CANDIDATE_DEFAULT,working:parseStudyPack(obj)};
   }
-  return {version:1,look:obj.look,options};
+  const v=parseStudyPreset(obj);
+  return {look:v.look,working:Object.fromEntries(Object.keys(STUDY_LOOKS).map(k=>[k,{...v.options}]))};
 }
 export class ReduxCandidateDisplay extends Display{
   constructor(args={}){
@@ -78,15 +79,19 @@ export function startReduxCandidate(data,win,soundPack){
   const doc=win.document,$=id=>doc.getElementById(id),app=win.__arashi,display=app.display;
   const field=$('redux-review-controls'),look=$('candidate-look'),status=$('candidate-status'),preset=$('candidate-preset'),tools=$('candidate-tweaks');
   const controls=new Map(),selection=$('look');
+  let working=studyWorkingPresets();
   let stored=null;
-  try{const raw=win.localStorage.getItem(CANDIDATE_PRESET_KEY);if(raw)stored=parseCandidatePreset(raw);}catch{status.textContent='Previous review preset could not be read; using defaults.';}
-  if(stored){display.candidateLook=stored.look;display.studyOptions=stored.options;}
+  try{const raw=win.localStorage.getItem(CANDIDATE_PRESET_KEY);if(raw)stored=candidateWorkingPresets(raw);}catch{status.textContent='Previous review preset could not be read; using defaults.';}
+  if(stored){working=stored.working;display.candidateLook=stored.look;}
+  const currentKey=()=>Object.hasOwn(STUDY_LOOKS,display.candidateLook)?display.candidateLook:'A';
+  function selectLook(key){display.candidateLook=key;display.studyOptions=working[currentKey()];}
+  selectLook(display.candidateLook);
   function repaint(){
     win.dispatchEvent(new win.Event('resize'));
     const sample=$('candidate-frame'),screen=app.screen;sample.hidden=!screen;
     if(screen&&tools.open&&display.isNewLook)display.draw(sample.getContext('2d'),screen,{overlay:screen.constructor.name==='TitleSequence'&&!screen.demo?app.brand.lines:null,advanced:false});
   }
-  function persist(){try{win.localStorage.setItem(CANDIDATE_PRESET_KEY,JSON.stringify({version:1,look:display.candidateLook,options:display.studyOptions}));return true;}catch{status.textContent='Preset applies now but could not be saved.';return false;}}
+  function persist(){try{win.localStorage.setItem(CANDIDATE_PRESET_KEY,JSON.stringify({...studyPresetPack(working),look:display.candidateLook}));return true;}catch{status.textContent='Preset applies now but could not be saved.';return false;}}
   function sync(){
     look.value=display.candidateLook;
     for(const [key,{input,out}] of controls){const val=display.studyOptions[key];if(input.type==='checkbox')input.checked=val;else input.value=val;if(input.type==='range')out.textContent=val+'%';}
@@ -110,13 +115,19 @@ export function startReduxCandidate(data,win,soundPack){
     if(section.startsWith('Archived')){const details=doc.createElement('details'),summary=doc.createElement('summary');summary.textContent='Archived approved effects';details.append(summary,box);field.append(details);}
     else field.append(box);
   }
-  look.onchange=()=>{if(app.suspendBusy){sync();return;}display.candidateLook=look.value;changed();};
-  $('candidate-reset').onclick=()=>{if(app.suspendBusy)return;display.studyOptions={...STUDY_DEFAULTS};changed();};
+  look.onchange=()=>{if(app.suspendBusy){sync();return;}selectLook(look.value);changed();};
+  $('candidate-reset').onclick=()=>{if(app.suspendBusy)return;working[currentKey()]={...STUDY_DEFAULTS};selectLook(display.candidateLook);changed();};
   for(const b of doc.querySelectorAll('[data-candidate-preset]'))b.onclick=()=>{if(app.suspendBusy)return;const vals={subtle:[30,85,65,8],balanced:[70,100,100,25],intense:[95,125,135,50]}[b.dataset.candidatePreset];['energy','lines','surfaces','halo'].forEach((k,i)=>display.studyOptions[k]=vals[i]);changed();};
   $('candidate-export').onclick=()=>{if(app.suspendBusy)return;preset.value=JSON.stringify({version:1,look:display.candidateLook,options:display.studyOptions},null,2);preset.focus();preset.select();status.textContent='Preset generated. Copy the JSON or save it wherever you keep your notes.';};
-  $('candidate-import').onclick=()=>{if(app.suspendBusy)return;try{const v=parseCandidatePreset(preset.value);display.candidateLook=v.look;display.studyOptions=v.options;status.textContent='Preset imported.';changed();}catch(e){status.textContent=e.message;}};
-  $('preset-original').addEventListener('click',()=>{if(!app.suspendBusy){display.candidateLook='classic';changed();}});
-  $('preset-default').addEventListener('click',()=>{if(!app.suspendBusy){display.candidateLook=CANDIDATE_DEFAULT;display.studyOptions={...STUDY_DEFAULTS};changed();}});
+  $('candidate-export-all').onclick=()=>{if(app.suspendBusy)return;preset.value=JSON.stringify(studyPresetPack(working),null,2);preset.focus();preset.select();status.textContent='All three working presets generated.';};
+  $('candidate-import').onclick=()=>{if(app.suspendBusy)return;try{
+    const raw=JSON.parse(preset.value);
+    if(raw.presets){const v=candidateWorkingPresets({...raw,look:raw.look??display.candidateLook});working=v.working;selectLook(v.look);status.textContent='All three presets imported.';}
+    else{const v=parseCandidatePreset(raw);if(Object.hasOwn(STUDY_LOOKS,v.look))working[v.look]=v.options;else working.A=v.options;selectLook(v.look);status.textContent='Selected preset imported.';}
+    changed();
+  }catch(e){status.textContent=e.message;}};
+  $('preset-original').addEventListener('click',()=>{if(!app.suspendBusy){selectLook('classic');changed();}});
+  $('preset-default').addEventListener('click',()=>{if(!app.suspendBusy){working[CANDIDATE_DEFAULT]={...STUDY_DEFAULTS};selectLook(CANDIDATE_DEFAULT);changed();}});
   tools.addEventListener('toggle',()=>{if(tools.open&&!app.suspendBusy)repaint();});
   if(win.MutationObserver)new win.MutationObserver(()=>{if(!$('overlay').hidden&&tools.open&&!app.suspendBusy)repaint();}).observe($('overlay'),{attributes:true,attributeFilter:['hidden']});
   selection.parentElement.hidden=true;

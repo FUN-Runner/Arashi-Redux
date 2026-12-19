@@ -4,6 +4,8 @@
 import { DEPTH, STARTDEPTH, ZOOMDEPTH } from '../../core/grid.mjs';
 import { COLOR_BG1, COLOR_BG2 } from '../../core/game.mjs';
 import { collectScene, screenPalette, viewport, css } from '../scene.mjs';
+import { textLines } from '../segments.mjs';
+import { STUDY_MATERIALS, studyTheme, studyHUDInk, studyActorInk, studyReadable } from './redux-materials.mjs';
 import { VectorFieldRenderer } from './vectorfield.mjs';
 import { fxRandom, fxRgb, fxCss, fxHot, fxClamp, fxFieldPoint, fxLocate } from './fxcore.mjs';
 
@@ -51,6 +53,7 @@ export function studyStep(driver) {
     const start=this.dl.lines.length, grid=this.grid, n=grid.numsegs, wraps=!!grid.wraps;
     const fly=method==='flyGrid',farDepth=fly?DEPTH-this.hero.flydepth:this.fieldDistance+DEPTH;
     const nearDepth=fly?Math.max(ZOOMDEPTH,Math.trunc((farDepth-DEPTH)/3)):this.fieldDistance;
+    const levelRGB=fxRgb(this.levelClot()[COLOR_BG2]);
     const fieldRGB=fxRgb(screenPalette(this)[fly?this.flyField:COLOR_BG2]), heroRGB=this.level.shColor?fxRgb(screenPalette(this)[this.level.shColor[0]]):fieldRGB;
     const lane=fly?this.hero.lane:-1;
     const r=orig.apply(this,args);
@@ -63,7 +66,7 @@ export function studyStep(driver) {
         borders.push({near:lines.slice(k,k+2),far:lines.slice(k+2,k+4),color:lines[k+4]});
       }
       if(fly&&wraps)borders.push(borders[0]);
-      fields.push({method,start,end,lines,n,wraps,borders,nearDepth,farDepth,fieldRGB,heroRGB,lane});
+      fields.push({method,start,end,lines,n,wraps,borders,nearDepth,farDepth,fieldRGB,levelRGB,heroRGB,lane});
     }
     return r;
   });
@@ -246,49 +249,82 @@ function studyFittedModel(actor,grid,variant){
   return {kind,charge,colors:[...new Set(actor.lines.filter((_,i)=>i%5===4))],center:convert([0,0]),extent:[rx,ry],parts:studyModelParts(kind,charge,args[4],variant).map(p=>({...p,points:p.points.map(convert)}))};
 }
 function studyDrawModel(ctx,model,baseAccent,o,style,lw,px,energy,material,halo,animated,t,rgb){
-  const charge=model.charge,center=model.center;
+  const charge=model.charge,center=model.center,m=STUDY_MATERIALS[style];
+  const span=Math.max(...model.extent,1), detail=span>4;
+  // A local dark edge keeps the actual actor readable over the brightest field.
+  // Material changes only its finish; coordinates and silhouette are shared.
   for(const [partIndex,part] of model.parts.entries()){
-    // Fuseballs retain their multicoloured sectors rather than inheriting only the
-    // first vector colour; the redesigned shards still use the live palette.
     const originalPart=model.kind==='Fuseball'?rgb[model.colors[partIndex%model.colors.length]]:null;
-    const accent=originalPart?studyMix(originalPart,baseAccent,o.enemyStyle==='original'?0:.17):baseAccent,hot=fxHot(accent,.50);
-    if(part.closed){
-      studyPoly(ctx,part.points);
-      if(o.object){
-        const span=Math.max(...model.extent,1),grad=ctx.createLinearGradient(center[0]-span,center[1]-span,center[0]+span,center[1]+span);
-        grad.addColorStop(0,fxCss(fxHot(accent,.22),Math.min(.82,(style==='B'?.45:.31)*material)));grad.addColorStop(.55,fxCss(accent,.22*material));grad.addColorStop(1,fxCss(accent,.07*material));
-        ctx.fillStyle=grad;ctx.fill();
+    const accent=originalPart?studyActorInk(model.kind,originalPart,baseAccent,o.enemyStyle==='original'?0:.17):baseAccent;
+    const hot=fxHot(accent,model.kind==='Player'?.76:.48),paintPart=()=>{
+      if(part.closed)studyPoly(ctx,part.points);else{ctx.beginPath();ctx.moveTo(...part.points[0]);for(const p of part.points.slice(1))ctx.lineTo(...p);}
+    };
+    paintPart();ctx.strokeStyle='#000';ctx.lineWidth=lw+2*px;ctx.stroke();
+    if(part.closed&&o.object){
+      const grad=ctx.createLinearGradient(center[0]-span,center[1]-span,center[0]+span,center[1]+span);
+      // Spectral = chromatic facets; Glass = deep, transparent bevel; Rails =
+      // mostly black machinery, with narrow conductive edges instead of broad glow.
+      grad.addColorStop(0,fxCss(fxHot(accent,style==='B'?.40:.16),Math.min(.82,m.face*material)));
+      grad.addColorStop(style==='B'?.32:.46,fxCss(accent,Math.min(.54,m.face*.58*material)));
+      grad.addColorStop(1,fxCss(style==='A'?studyMix(accent,m.third,.24):accent,.06*material));
+      ctx.fillStyle=grad;ctx.fill();
+      if(detail&&o.details){
+        ctx.save();ctx.clip();
+        if(style==='A'||o.enemyStyle==='faceted'){
+          const p=part.points[0],q=part.points[Math.floor(part.points.length/2)];
+          studyLine(ctx,p,q,fxCss(hot,.32*material),Math.max(px*.65,.65));
+        }
+        if(style==='B'){
+          const p=part.points[0],q=part.points[1];
+          studyLine(ctx,p,q,fxCss(hot,.58*material),Math.max(px,lw*1.25));
+        }
+        if(style==='C'){
+          for(let i=0;i<part.points.length;i+=2){
+            const p=part.points[i],q=part.points[(i+1)%part.points.length],a=studyMix(p,q,.22),b=studyMix(p,q,.68);
+            studyLine(ctx,a,b,fxCss(hot,.66*material),Math.max(px,lw*.8));
+          }
+        }
+        ctx.restore();
       }
-      if(o.enemyAnim&&animated&&model.kind==='Pulsar'&&charge>.15){ctx.save();ctx.clip();const y=center[1]+model.extent[1]*Math.sin(t*3);studyLine(ctx,[center[0]-model.extent[0],y],[center[0]+model.extent[0],y],fxCss(hot,.20+charge*.25),Math.max(px,lw*.75));ctx.restore();}
-      if(o.details&&o.enemyStyle==='faceted'){ctx.save();ctx.clip();for(const p of part.points)studyLine(ctx,center,p,fxCss(hot,.35),px);ctx.restore();}
-    }else{ctx.beginPath();ctx.moveTo(...part.points[0]);for(const p of part.points.slice(1))ctx.lineTo(...p);}
-    // Clip-and-detail drawing can replace the current Canvas path; restore the model path.
-    if(part.closed)studyPoly(ctx,part.points);else{ctx.beginPath();ctx.moveTo(...part.points[0]);for(const p of part.points.slice(1))ctx.lineTo(...p);}
-    if(halo&&energy){ctx.strokeStyle=fxCss(accent,.22*halo*energy);ctx.lineWidth=lw+3;ctx.stroke();}
-    ctx.strokeStyle=fxCss(accent,1);ctx.lineWidth=lw*1.15;ctx.stroke();
-    ctx.strokeStyle=fxCss(hot,1);ctx.lineWidth=Math.max(px,lw*.64);ctx.stroke();
-    if(o.enemyStyle==='vertices')for(const p of part.points){ctx.fillStyle=fxCss(hot,.85);ctx.fillRect(p[0]-.7,p[1]-.7,1.4,1.4);}
+      if(detail&&o.enemyAnim&&animated&&model.kind!=='Player'){
+        // Slow, contained material movement follows the object. Pulsars also use
+        // their real charge; no enemy gains a fabricated attack or timing cue.
+        ctx.save();ctx.clip();
+        const y=center[1]+model.extent[1]*(model.kind==='Pulsar'?Math.sin(t*3):Math.sin(t*1.2+partIndex*.71)*.65);
+        studyLine(ctx,[center[0]-span,y],[center[0]+span,y],fxCss(hot,Math.min(.42,.13+charge*.27)*Math.min(1,energy)),Math.max(px,lw*.6));
+        ctx.restore();
+      }
+    }
+    paintPart();
+    if(halo&&energy&&!o.reduced){ctx.strokeStyle=fxCss(accent,Math.min(.23,.15*halo*energy));ctx.lineWidth=lw+2.5;ctx.stroke();}
+    ctx.strokeStyle=fxCss(accent,1);ctx.lineWidth=lw*(style==='C'?1.28:1.12);ctx.stroke();
+    ctx.strokeStyle=fxCss(hot,1);ctx.lineWidth=Math.max(px,lw*(style==='B'?.54:.62));ctx.stroke();
+    if(detail&&o.details&&(style==='C'||o.enemyStyle==='vertices')){
+      for(const p of part.points.filter((_,i)=>o.enemyStyle==='vertices'||i%2===0)){
+        ctx.fillStyle=fxCss(hot,.85);ctx.fillRect(p[0]-.55,p[1]-.55,1.1,1.1);
+      }
+    }
   }
 }
 
 
-function studySpike(ctx,tip,base,color,lw,px,variant){
+function studySpike(ctx,tip,base,color,lw,px,variant,style){
   const dx=base[0]-tip[0],dy=base[1]-tip[1],len=Math.hypot(dx,dy);
   if(len<1)return;
-  const w=Math.min(2.6,len*.08),nx=-dy/len*w,ny=dx/len*w,c=fxHot(color,.35),shoulder=[tip[0]+dx*.34,tip[1]+dy*.34];
+  const w=Math.min(style==='B'?3.2:2.6,len*.08),nx=-dy/len*w,ny=dx/len*w,c=fxHot(color,.35),shoulder=[tip[0]+dx*.34,tip[1]+dy*.34];
   studyLine(ctx,tip,base,'#000',lw+3);
   if(variant==='needle'){
     studyPoly(ctx,[tip,[shoulder[0]+nx,shoulder[1]+ny],base,[shoulder[0]-nx,shoulder[1]-ny]]);
-    const g=ctx.createLinearGradient(...tip,...base);g.addColorStop(0,fxCss(c,.9));g.addColorStop(.35,fxCss(color,.7));g.addColorStop(1,fxCss(color,.12));ctx.fillStyle=g;ctx.fill();
+    const g=ctx.createLinearGradient(...tip,...base);g.addColorStop(0,fxCss(c,.9));g.addColorStop(.35,fxCss(color,style==='B'?.85:.57));g.addColorStop(1,fxCss(color,.12));ctx.fillStyle=g;ctx.fill();
   }
-  studyLine(ctx,tip,base,fxCss(c,.94),Math.max(px,lw*.8));
-  ctx.fillStyle=fxCss(fxHot(color,.65));ctx.fillRect(tip[0]-1,tip[1]-1,2,2);
+  studyLine(ctx,tip,base,fxCss(studyReadable(c,.40),.96),Math.max(px,lw*.8));
+  ctx.fillStyle=fxCss(fxHot(color,.74));ctx.fillRect(tip[0]-1,tip[1]-1,2,2);
 }
 
 // Only emitted marks receive the selected material; never a full-screen flash.
 export function drawStudyShell(ctx,screen,o,style,overlay=null){
   const scene=collectScene(screen,overlay),v=viewport(ctx.canvas.width,ctx.canvas.height,scene.frame),palette=screenPalette(screen).map(fxRgb);
-  const near=style==='A'?[46,221,252]:style==='B'?[79,124,255]:[255,75,203],far=style==='C'?[125,70,255]:[143,76,250];
+  const m=STUDY_MATERIALS[style],near=m.near,far=m.far;
   const lw=Math.max(1/v.scale,o.lines/100),energy=o.energy/100;
   ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height);
   ctx.save();ctx.beginPath();ctx.rect(v.ox,v.oy,v.w*v.scale,v.h*v.scale);ctx.clip();ctx.setTransform(v.scale,0,0,v.scale,v.ox,v.oy);ctx.lineCap='round';ctx.lineJoin='round';
@@ -296,9 +332,9 @@ export function drawStudyShell(ctx,screen,o,style,overlay=null){
   const draw=(map,staticLayer=false)=>{for(const [i,lines] of map){
     const grad=ctx.createLinearGradient(0,0,v.w,v.h);grad.addColorStop(0,fxCss(studyMix(near,fxHot(palette[i],.4),.45)));grad.addColorStop(1,fxCss(studyMix(far,fxHot(palette[i],.35),.4)));
     for(let j=0;j<lines.length;j+=4){const a=lines.slice(j,j+2),b=lines.slice(j+2,j+4);
-      if(staticLayer){studyLine(ctx,a,b,fxCss(fxHot(palette[i],.32)),Math.max(1/v.scale,lw*.8));continue;}
-      if(o.halo&&!o.reduced)studyLine(ctx,a,b,fxCss(near,.13*energy*o.halo/100),lw+4);
-      studyLine(ctx,a,b,grad,lw*1.65);studyLine(ctx,a,b,fxCss(fxHot(studyMix(near,palette[i],.5),.57)),Math.max(1/v.scale,lw*.7));
+      if(staticLayer){studyLine(ctx,a,b,'#000',lw+2/v.scale);studyLine(ctx,a,b,fxCss(studyHUDInk(style,palette[i])),Math.max(1/v.scale,lw*.83));continue;}
+      if(o.halo&&!o.reduced)studyLine(ctx,a,b,fxCss(near,.13*energy*o.halo/100),lw+3);
+      studyLine(ctx,a,b,grad,lw*(style==='C'?2.1:style==='B'?1.7:1.45));studyLine(ctx,a,b,fxCss(studyReadable(studyMix(near,palette[i],.5),.65)),Math.max(1/v.scale,lw*.7));
     }
   }};
   draw(scene.staticLines,true);draw(scene.lines);draw(scene.extra);
@@ -318,8 +354,9 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
     for (const a of trace.actors) if (a.kind==='Player' && a.lines.length) {
       const point=[a.args[0]+a.args[2]/2,a.args[1]+a.args[3]/2];this.playerPoint=point;
       const last=this.trail.at(-1);
-      if(!last||Math.hypot(point[0]-last.point[0],point[1]-last.point[1])>=4)this.trail.push({age:0,point,lines:a.lines.slice()});
+      if(!last||Math.hypot(point[0]-last.point[0],point[1]-last.point[1])>=4)this.trail.push({age:0,point,lines:a.lines.slice(),actor:{...a,lines:a.lines.slice()}});
     }
+    if(!this.playerPoint)this.trail=[];
     const palette=screenPalette(g), rand=fxRandom((trace.frame*2654435761)>>>0);
     for (const birth of trace.births) {
       const rgb=fxRgb(palette[birth.color]); const loc=g.grid?fxLocate(g.grid,birth.x,birth.y):{lane:0,d:0};
@@ -340,7 +377,8 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
     this.zapAge++;if(trace.zap)this.zapAge=0;this.lastZaps=g.level.plSuperZaps;
     this.scoreDelta=this.lastScore===null?0:g.hero.score-this.lastScore;
     this.lastScore=g.hero.score;
-    if(this.scoreDelta>0)this.scoreTick=trace.frame;
+    if(this.scoreDelta>0){this.scoreBurst=(trace.frame-(this.scoreTick??-99)<10?this.scoreBurst:0)+this.scoreDelta;this.scoreTick=trace.frame;}
+    if(g.events.includes('ZZFreeLife'))this.lifeTick=trace.frame;
   }
   drawStudy(ctx,g,trace,o) {
     const style=this.studyStyle, s=collectScene(g), v=viewport(ctx.canvas.width,ctx.canvas.height,s.frame);
@@ -352,12 +390,9 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
     ctx.save(); ctx.beginPath();ctx.rect(v.ox,v.oy,v.w*v.scale,v.h*v.scale);ctx.clip();
     ctx.setTransform(v.scale,0,0,v.scale,v.ox,v.oy);ctx.lineCap='round';ctx.lineJoin='round';
     const parts=this.split(g,s), grid=g.grid;
-    const field=rgb[COLOR_BG2]||[80,180,255], cool=style==='A'?[71,231,255]:style==='B'?[64,171,255]:[255,62,155];
-    const spectrum=o.palette==='spectrum';
-    const baseNear=style==='A'?[44,211,255]:style==='B'?[39,116,255]:[255,68,205];
-    const baseFar=style==='A'?[158,61,255]:style==='B'?[129,51,242]:[96,50,245];
-    const mix=spectrum?baseNear:studyMix(field,cool,.38), evolving=animated&&o.evolve?.11*(1+Math.sin(t*.8)):0;
-    const near=studyMix(mix,[78,255,224],evolving), far=spectrum?baseFar:studyMix(mix,[131,61,255],.58);
+    const field=rgb[COLOR_BG2]||[80,180,255], levelRGB=fxRgb(g.levelClot()[COLOR_BG2]), spectrum=o.palette==='spectrum';
+    const evolving=animated&&o.evolve?.09*(1+Math.sin(t*.8)):0;
+    const theme=studyTheme(style,spectrum||o.reduced?levelRGB:field,{spectrum,evolution:evolving}),{near,far}=theme;
     const live=trace.actors.filter(a=>a.kind==='Shot');
     const bg=o.backgroundStrength/100;
     if(o.background!=='black' && grid) {
@@ -392,9 +427,8 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
       const missing=i=>!moving&&g.hero.lanemissing[i];
       const travelLight=moving?fxClamp(Math.sqrt(STARTDEPTH/(STARTDEPTH+Math.max(0,moving.nearDepth))),.3,1):1;
       const fieldLW=lw*(.55+.45*travelLight);
-      const stageMix=moving&&o.palette==='original'?studyMix(moving.fieldRGB,cool,.38):mix;
-      const stageNear=moving&&o.palette==='original'?studyMix(stageMix,[78,255,224],evolving):near;
-      const stageFar=moving&&o.palette==='original'?studyMix(stageMix,[131,61,255],.58):far;
+      const stageTheme=moving?studyTheme(style,spectrum||o.reduced?moving.levelRGB:moving.fieldRGB,{spectrum,evolution:evolving}):theme;
+      const stageNear=stageTheme.near,stageFar=stageTheme.far;
       for(let i=0;i<n;i++){
         const a=point(i,0),b=point(i+1,0),c=point(i+1,DEPTH),d=point(i,DEPTH);
         const danger=!moving&&!!g.hero.lanestat[i], shots=live.filter(x=>x.args[0]===i).length;
@@ -402,18 +436,42 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
         const active=o.surfaceMode==='reactive'?(shots*.16+hit*.7+(i===(moving?moving.lane:g.hero.lane)?.24:0))*activity:o.surfaceMode==='flowing'&&animated?(1+Math.sin(t*2+i*.71))*.22*activity:0;
         const zap=o.reduced||moving||o.zapDesign==='original'?0:Math.max(0,1-this.zapAge/5)*.35;
         const brightness=fxClamp(active+zap,0,1), face=style==='B';
-        const laneNear=spectrum?studyMix(stageNear,i%3===0?[48,245,220]:i%3===1?[66,105,255]:[130,64,255],style==='C'?.28:.48):stageNear;
-        const laneFar=spectrum?studyMix(stageFar,i%2?[196,42,255]:[95,36,255],.25):stageFar;
+        const laneNear=spectrum?studyMix(stageNear,i%3===0?stageTheme.third:i%3===1?stageFar:stageNear,style==='C'?.18:.30):stageNear;
+        const laneFar=spectrum?studyMix(stageFar,laneNear,i%2?.12:.24):stageFar;
         if(o.lane && !missing(i)){
           const grad=ctx.createLinearGradient((a[0]+b[0])/2,(a[1]+b[1])/2,(c[0]+d[0])/2+.001,(c[1]+d[1])/2+.001);
-          const base=face?.27:style==='A'?.085:.045;
+          const base=face?.25:style==='A'?.095:.040;
           grad.addColorStop(0,fxCss(laneNear,Math.min(.46,(base+brightness*.20)*material*energy)*travelLight));
-          grad.addColorStop(.38,fxCss(laneNear,Math.min(.24,(base*.60+brightness*.12)*material*energy)*travelLight));
-          grad.addColorStop(1,fxCss(laneFar,.045*material*travelLight));
+          grad.addColorStop(style==='B'?.23:.42,fxCss(laneNear,Math.min(.24,(base*.60+brightness*.12)*material*energy)*travelLight));
+          grad.addColorStop(1,fxCss(laneFar,.035*material*travelLight));
           studyPoly(ctx,[a,b,c,d]);ctx.fillStyle=grad;ctx.fill();
         }
-        if(o.details&&(style==='B'||style==='C')&&!missing(i)){
-          for(const dep of [15,40,78]){const p=point(i,dep),q=point(i+1,dep);studyLine(ctx,p,q,fxCss(laneFar,(style==='C'?.27:.17)*energy*travelLight),Math.max(px*.65,.6));}
+        if(o.details&&!missing(i)){
+          const inside=(depth,u)=>studyMix(point(i,depth),point(i+1,depth),u);
+          if(style==='B'){
+            // An inset bevel and sparse panel seams stay inside the real surface.
+            // No opaque plates behind enemies.
+            const p=inside(2,.08),q=inside(2,.92),r=inside(13,.92),s=inside(13,.08);
+            studyPoly(ctx,[p,q,r,s]);ctx.fillStyle=fxCss(laneNear,.09*material*energy*travelLight);ctx.fill();
+            studyLine(ctx,p,q,fxCss(fxHot(laneNear,.45),.38*energy*travelLight),Math.max(px*.7,.65));
+            for(const dep of [24,58])studyLine(ctx,inside(dep,.07),inside(dep,.93),fxCss(laneFar,.16*energy*travelLight),Math.max(px*.65,.6));
+          }
+          if(style==='C'){
+            // Longitudinal conductive trims, not extra rings or collision lines.
+            for(const u of [.12,.88])for(const [from,to] of [[3,14],[21,34],[48,70]]){
+              studyLine(ctx,inside(from,u),inside(to,u),fxCss(laneNear,(.16+brightness*.26)*energy*travelLight),Math.max(px*.6,.7));
+            }
+          }
+          if(style==='A'&&o.lane&&o.surfaceMode==='reactive'&&!moving&&animated){
+            // Each pulse is anchored to an actual shot or impact and only spans
+            // a short section of that lane. No global impulse or changing physics.
+            const events=live.filter(x=>x.args[0]===i).map(x=>({d:x.args[1],strength:.30}));
+            for(const e of this.recent)if(e.lane===i&&e.age<7)events.push({d:e.d,strength:(1-e.age/7)*.48});
+            for(const e of events.slice(-4)){
+              const lo=fxClamp(e.d-7,0,DEPTH),hi=fxClamp(e.d+7,0,DEPTH),ink=fxHot(laneNear,.42);
+              if(hi>lo)for(const u of [.05,.95])studyLine(ctx,inside(lo,u),inside(hi,u),fxCss(ink,e.strength*activity*Math.min(energy,1)),Math.max(px,lw*.8));
+            }
+          }
         }
         // Exact borders, with a near/far gradient and a narrow luminous core.
         const grad=ctx.createLinearGradient(a[0],a[1],d[0]+.001,d[1]+.001);
@@ -424,7 +482,7 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
         if(moving?.method==='flyGrid'&&(i===moving.lane||i===moving.lane+1||(wraps&&i===0&&moving.lane===n-1)))studyLine(ctx,a,d,fxCss(fxHot(moving.heroRGB,.25),.85),Math.max(px,fieldLW*.85));
         if(!missing(i)){
           if(halo&&energy)studyLine(ctx,a,b,fxCss(laneNear,.28*halo*energy*travelLight),fieldLW+(style==='C'?8:5));
-          studyLine(ctx,a,b,fxCss(laneNear,.95*travelLight),fieldLW*(style==='C'?3.2:2.2));
+          studyLine(ctx,a,b,fxCss(laneNear,.95*travelLight),fieldLW*stageTheme.rim);
           studyLine(ctx,a,b,fxCss(fxHot(laneNear,style==='C'?.55:.35),.96*travelLight),Math.max(px,fieldLW*.85));
           if(style==='C'&&o.details){const p=[a[0]*.88+b[0]*.12,a[1]*.88+b[1]*.12],q=[a[0]*.12+b[0]*.88,a[1]*.12+b[1]*.88];studyLine(ctx,p,q,fxCss(fxHot(laneNear,.65),.94*travelLight),fieldLW*.7);}
           studyLine(ctx,d,c,fxCss(laneFar,.75*travelLight),Math.max(px,fieldLW*.75));
@@ -449,22 +507,24 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
       const perspective=o.particleDepth==='depth'?1+(1-p.depth/DEPTH)*.6:1;
       const x=p.x+p.vx*p.age*speed*perspective,y=p.y+p.vy*p.age*speed*perspective;
       const angle=p.angle+p.spin*p.age*o.particleSpin/100,len=p.len*(1-p.age/life*.6)*o.particleSize/100*(o.debris==='coarse'?1.8:1);
-      studyLine(ctx,[x,y],[x+Math.cos(angle)*len,y+Math.sin(angle)*len],fxCss(fxHot(p.rgb,.35),alpha),Math.max(px*.8,.8));
+      studyLine(ctx,[x,y],[x+Math.cos(angle)*len,y+Math.sin(angle)*len],fxCss(studyReadable(p.rgb,.38),alpha*theme.particle),Math.max(px*.8,style==='B'?.95:.8));
     }
     const trailMode=STUDY_TRAIL_MODES[o.trails];
     if(trailMode&&!o.reduced&&this.playerPoint)for(const p of this.trail){
       const {life,alpha}=trailMode;if(p.age===0||p.age>=life||Math.hypot(p.point[0]-this.playerPoint[0],p.point[1]-this.playerPoint[1])<5)continue;
       const a=(1-p.age/life)**2*alpha*Math.min(1,energy);
-      for(let i=0;i<p.lines.length;i+=5)studyLine(ctx,p.lines.slice(i,i+2),p.lines.slice(i+2,i+4),fxCss(rgb[p.lines[i+4]],a),Math.max(px,lw*.78));
+      const model=studyPlayerModel(p.actor,o.playerDesign);
+      if(model){for(const part of model.parts.slice(0,1)){for(let i=1;i<part.points.length;i++)studyLine(ctx,part.points[i-1],part.points[i],fxCss(studyReadable(rgb[p.lines[4]],.38),a),Math.max(px,lw*.78));if(part.closed)studyLine(ctx,part.points.at(-1),part.points[0],fxCss(studyReadable(rgb[p.lines[4]],.38),a),Math.max(px,lw*.78));}}
+      else for(let i=0;i<p.lines.length;i+=5)studyLine(ctx,p.lines.slice(i,i+2),p.lines.slice(i+2,i+4),fxCss(rgb[p.lines[i+4]],a),Math.max(px,lw*.78));
     }
     // True shot lane and draw depth, not a fabricated projectile. Keep the actual spots on top.
     if(o.shot!=='original'&&grid&&!o.reduced)for(const a of live){
       const [lane,dep]=a.args;if(dep<0||dep>DEPTH||!grid.xc[lane])continue;
-      const q=[grid.xc[lane][dep],grid.yc[lane][dep]],prev=Math.max(0,dep-(o.shot==='streak'?11:4)),p=[grid.xc[lane][prev],grid.yc[lane][prev]];
-      const grad=ctx.createLinearGradient(p[0],p[1],q[0]+.001,q[1]+.001),col=rgb[g.level.shColor[0]];
+      const q=a.spotEnd>a.spot?g.dl.spots.slice(a.spotEnd-3,a.spotEnd-1):[grid.xc[lane][dep],grid.yc[lane][dep]],prev=Math.max(0,dep-(o.shot==='streak'?11:4)),p=[grid.xc[lane][prev],grid.yc[lane][prev]];
+      const grad=ctx.createLinearGradient(p[0],p[1],q[0]+.001,q[1]+.001),col=studyReadable(rgb[g.level.shColor[0]],.46);
       grad.addColorStop(0,fxCss(col,0));grad.addColorStop(1,fxCss(fxHot(col,.5),.9*energy));
-      if(o.shot==='streak'){const dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy)||1,w=1.8;studyPoly(ctx,[p,[q[0]-dy/len*w,q[1]+dx/len*w],[q[0]+dy/len*w,q[1]-dx/len*w]]);ctx.fillStyle=grad;ctx.fill();}
-      else studyLine(ctx,p,q,grad,lw*2.1);
+      if(o.shot==='streak'){const dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy)||1,w=style==='B'?2.1:style==='C'?1.25:1.65;studyPoly(ctx,[p,[q[0]-dy/len*w,q[1]+dx/len*w],[q[0]+dy/len*w,q[1]-dx/len*w]]);ctx.fillStyle=grad;ctx.fill();}
+      else studyLine(ctx,p,q,grad,lw*(style==='C'?1.7:2.1));
     }
     const replaced=new Set(movingRanges),models=[];
     for(const a of trace.actors){
@@ -473,11 +533,11 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
         const model=a.kind==='Player'?studyPlayerModel(a,o.playerDesign):studyEnemyModel(a,grid,o.projectileDesign);
         if(model){
           for(let i=a.start;i<a.end;i+=5)replaced.add(i);
-          const original=rgb[a.lines[4]],accent=o.enemyStyle==='original'?original:studyMix(original,studyAccents[a.kind]||original,o.enemyAccent/100*.48);
+          const original=rgb[a.lines[4]],accent=studyActorInk(a.kind,original,studyAccents[a.kind]||original,o.enemyStyle==='original'?0:o.enemyAccent/100*.82);
           models.push({model,accent});continue;
         }
       }
-      const col=rgb[a.lines[4]], accent=o.enemyStyle!=='original'?studyMix(col,studyAccents[a.kind]||col,o.enemyAccent/100*.65):col;
+      const col=rgb[a.lines[4]], accent=studyActorInk(a.kind,col,studyAccents[a.kind]||col,o.enemyStyle==='original'?0:o.enemyAccent/100*.65);
       const paths=studyClosedPaths(a.lines);
       for(const path of paths){
         const xs=path.map(p=>p[0]),ys=path.map(p=>p[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
@@ -505,23 +565,53 @@ export class ReduxStudyRenderer extends VectorFieldRenderer {
     }
     // Only the six tagged live enemy models are replaced. All untagged vectors,
     // Player, shots, original cracks, spikes and HUD stay exactly on their real path.
-    for(const {model,accent} of models)studyDrawModel(ctx,model,accent,o,style,lw,px,energy,material,halo,animated,t,rgb);
     if(o.spikeDesign==='original')this.keyed(ctx,parts.spikes,colors[COLOR_BG1],lw,lw+2*px);
     else{
-      for(let j=0;j<parts.spikes.length;j+=4)studySpike(ctx,parts.spikes.slice(j,j+2),parts.spikes.slice(j+2,j+4),rgb[COLOR_BG1],lw,px,o.spikeDesign);
-      for(const sp of trace.spikeLines||[]){studySpike(ctx,sp.tip,sp.base,rgb[sp.color],lw,px,o.spikeDesign);replaced.add(sp.start);}
+      for(let j=0;j<parts.spikes.length;j+=4)studySpike(ctx,parts.spikes.slice(j,j+2),parts.spikes.slice(j+2,j+4),rgb[COLOR_BG1],lw,px,o.spikeDesign,style);
+      for(const sp of trace.spikeLines||[]){studySpike(ctx,sp.tip,sp.base,rgb[sp.color],lw,px,o.spikeDesign,style);replaced.add(sp.start);}
     }
     const remaining=replaced.size?new Map():s.lines;
     if(replaced.size)for(let i=0;i<g.dl.lines.length;i+=5)if(!replaced.has(i)){
       const color=g.dl.lines[i+4];if(!remaining.has(color))remaining.set(color,[]);remaining.get(color).push(...g.dl.lines.slice(i,i+4));
     }
     for(const [color,l] of remaining)this.strokeList(ctx,l,colors[color],lw,px);
+    for(const {model,accent} of models)studyDrawModel(ctx,model,accent,o,style,lw,px,energy,material,halo,animated,t,rgb);
     // A small hot core makes real objects legible even where the original palette is very dark.
-    for(const a of trace.actors)if(!replaced.has(a.start))for(let i=0;i<a.lines.length;i+=5){const col=rgb[a.lines[i+4]];studyLine(ctx,a.lines.slice(i,i+2),a.lines.slice(i+2,i+4),fxCss(fxHot(col,.37)),Math.max(px,lw*.69));}
-    for(let i=0;i<s.spots.length;i+=3){if(travelSpots.has(i))continue;const x=s.spots[i],y=s.spots[i+1];ctx.fillStyle=colors[s.spots[i+2]];ctx.fillRect(x-1.5,y-.5,3,1);ctx.fillRect(x-.5,y-1.5,1,3);}
+    for(const a of trace.actors)if(!replaced.has(a.start))for(let i=0;i<a.lines.length;i+=5){const col=rgb[a.lines[i+4]];studyLine(ctx,a.lines.slice(i,i+2),a.lines.slice(i+2,i+4),fxCss(studyReadable(col,a.kind==='Player'?.65:.36)),Math.max(px,lw*.69));}
+    const projectileSpots=new Map();
+    for(const a of trace.actors)if((a.kind==='Shot'&&o.shot!=='original')||(a.kind==='Plasma'&&o.projectileDesign!=='original')){
+      for(let i=a.spot;i<a.spotEnd;i+=3)projectileSpots.set(i,{kind:a.kind,head:a.kind==='Shot'&&i===a.spotEnd-3});
+    }
+    for(let i=0;i<s.spots.length;i+=3){
+      if(travelSpots.has(i))continue;
+      const x=s.spots[i],y=s.spots[i+1],col=rgb[s.spots[i+2]],tag=projectileSpots.get(i);
+      if(tag){
+        const ink=studyActorInk(tag.kind,col,tag.kind==='Shot'?[255,246,168]:studyAccents.Plasma,.26);
+        const size=Math.max(px,tag.head?2.35:1.25);
+        ctx.fillStyle=fxCss(tag.head?fxHot(ink,.67):ink,1);ctx.fillRect(x-size/2,y-size/2,size,size);
+        if(tag.head&&!o.reduced){studyLine(ctx,[x-1.4,y],[x+1.4,y],fxCss(ink,.86),Math.max(px,.85));}
+      }else{ctx.fillStyle=colors[s.spots[i+2]];ctx.fillRect(x-1.5,y-.5,3,1);ctx.fillRect(x-.5,y-1.5,1,3);}
+    }
     for(let i=0;i<s.pixels.length;i+=3){ctx.fillStyle=colors[s.pixels[i+2]];ctx.fillRect(s.pixels[i]-.5,s.pixels[i+1]-.5,1,1);}
-    for(const [color,l] of parts.hud)this.strokeList(ctx,l,colors[color],Math.max(px,o.hud==='bright'?1.5:1),px,'square');
-    if(o.scoreFeedback==='on'&&this.scoreTick!==undefined&&g.frameCounter-this.scoreTick<12){ctx.font='12px monospace';ctx.fillStyle='#9dfce6';ctx.fillText('SCORE ↑',16,100);}
+    for(const [color,l] of parts.hud){
+      const weight=Math.max(px,o.hud==='bright'?1.55:1.1);
+      this.strokeList(ctx,l,'#000',weight+2*px,px,'square');
+      this.strokeList(ctx,l,fxCss(studyHUDInk(style,rgb[color])),weight,px,'square');
+    }
+    if(o.hud==='instrumented'){
+      // The real superzapper state (positive = strong remaining; zero = weak; negative = spent).
+      const z=g.level.plSuperZaps,label=z>0?'ZAP '+z+' FULL':z===0?'ZAP WEAK':'ZAP EMPTY';
+      const marks=textLines(label,355,20,2),ink=z<0?[144,151,169]:studyHUDInk(style,z===0?[255,181,77]:theme.edge);
+      this.strokeList(ctx,marks,'#000',3*px,px,'square');this.strokeList(ctx,marks,fxCss(ink),Math.max(px,1),px,'square');
+    }
+    if(o.scoreFeedback==='on'&&!o.reduced&&this.scoreTick!==undefined&&g.frameCounter-this.scoreTick<12){
+      const age=g.frameCounter-this.scoreTick,marks=textLines('+'+this.scoreBurst,16,83,2);
+      this.strokeList(ctx,marks,'#000',3*px,px,'square');this.strokeList(ctx,marks,fxCss(studyHUDInk(style,theme.third),(1-age/14)),Math.max(px,1.1),px,'square');
+    }
+    if(o.scoreFeedback==='on'&&!o.reduced&&this.lifeTick!==undefined&&g.frameCounter-this.lifeTick<24){
+      const marks=textLines('EXTRA SHIP',16,101,2);
+      this.strokeList(ctx,marks,'#000',3*px,px,'square');this.strokeList(ctx,marks,fxCss(studyHUDInk(style,theme.edge)),Math.max(px,1.1),px,'square');
+    }
     ctx.restore();
   }
 }
